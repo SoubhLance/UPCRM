@@ -1,4 +1,5 @@
 import axios from "axios";
+import { endSession, readSession } from "@/lib/session";
 import { API_BASE_URL } from "./config";
 
 export const api = axios.create({
@@ -6,18 +7,8 @@ export const api = axios.create({
   timeout: 20000,
 });
 
-export const AUTH_STORAGE_KEY = "upcrm.auth";
-
-function storedToken(): string | undefined {
-  try {
-    return JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) || "{}").token;
-  } catch {
-    return undefined;
-  }
-}
-
 api.interceptors.request.use((config) => {
-  const token = storedToken();
+  const token = readSession()?.token;
   if (token) config.headers.Authorization = `Bearer ${token}`;
   return config;
 });
@@ -26,10 +17,7 @@ api.interceptors.response.use(
   (res) => res,
   (err) => {
     // The login is missing or too old: go back to the login page
-    if (err?.response?.status === 401 && err.config?.url !== "/auth/login") {
-      localStorage.removeItem(AUTH_STORAGE_KEY);
-      window.location.assign("/login");
-    }
+    if (err?.response?.status === 401 && err.config?.url !== "/auth/login") endSession();
     return Promise.reject(err);
   },
 );
@@ -37,7 +25,8 @@ api.interceptors.response.use(
 /** The error text from the backend, or a fallback. */
 export function apiErrorMessage(err: unknown, fallback: string): string {
   if (axios.isAxiosError(err)) {
-    const detail = err.response?.data?.detail;
+    if (!err.response) return "The server does not answer. Check that the backend is running.";
+    const detail = err.response.data?.detail;
     if (typeof detail === "string") return detail;
   }
   return fallback;

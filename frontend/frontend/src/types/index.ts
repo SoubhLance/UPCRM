@@ -6,9 +6,8 @@ export interface Customer {
   phone?: string;
   gender?: string;
   age?: number;
-  city?: string;
   segment?: string;
-  preferred_channel?: string;
+  channel_preference?: string;
   favorite_category?: string;
   total_orders: number;
   total_spent: number;
@@ -74,20 +73,8 @@ export interface CampaignEvent {
   customer_name?: string;
 }
 
-export interface ChatMessage {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  timestamp: Date;
-}
-
 export interface ChatResponse {
   response: string;
-}
-
-export interface SystemService {
-  name: string;
-  status: "healthy" | "degraded" | "down";
 }
 
 export interface AppNotification {
@@ -97,4 +84,31 @@ export interface AppNotification {
   type: "success" | "info" | "warning" | "error";
   timestamp: Date;
   read: boolean;
+}
+
+export interface Analytics {
+  kpis: {
+    total_customers: number;
+    active_customers: number;
+    inactive_customers: number;
+    total_campaigns: number;
+    emails_sent: number;
+    total_revenue: number;
+    total_orders: number;
+  };
+  charts: {
+    active_vs_inactive: { name: string; value: number }[];
+    sales_trend: { date: string; revenue: number }[];
+    campaign_performance: {
+      name: string;
+      Sent: number;
+      Delivered: number;
+      Opened: number;
+      Clicked: number;
+    }[];
+    delivery_funnel: { stage: string; value: number }[];
+    segment_distribution: { name: string; value: number }[];
+    top_categories: { name: string; value: number }[];
+  };
+  recent_campaigns: Omit<Campaign, "campaign_id">[];
 }

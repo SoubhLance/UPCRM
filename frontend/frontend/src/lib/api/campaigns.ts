@@ -27,7 +27,9 @@ export interface CampaignEventsQuery {
   offset?: number;
 }
 
-export async function getCampaignEvents(params: CampaignEventsQuery = {}): Promise<CampaignEvent[]> {
+export async function getCampaignEvents(
+  params: CampaignEventsQuery = {},
+): Promise<CampaignEvent[]> {
   const { data } = await api.get<CampaignEvent[]>("/campaign-events", { params });
   return data;
 }

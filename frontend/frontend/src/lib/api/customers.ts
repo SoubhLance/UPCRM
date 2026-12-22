@@ -26,7 +26,10 @@ export async function revealContact(id: number, field: "email" | "phone"): Promi
   return data.value;
 }
 
-export async function ingestCustomers(file: File, onProgress?: (pct: number) => void): Promise<IngestResult> {
+export async function ingestCustomers(
+  file: File,
+  onProgress?: (pct: number) => void,
+): Promise<IngestResult> {
   const form = new FormData();
   form.append("file", file);
   const { data } = await api.post<IngestResult>("/ingest/customers", form, {

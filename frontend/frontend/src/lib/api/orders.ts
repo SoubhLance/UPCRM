@@ -14,7 +14,10 @@ export async function getOrders(params: OrderQuery = {}): Promise<Order[]> {
   return data;
 }
 
-export async function ingestOrders(file: File, onProgress?: (pct: number) => void): Promise<IngestResult> {
+export async function ingestOrders(
+  file: File,
+  onProgress?: (pct: number) => void,
+): Promise<IngestResult> {
   const form = new FormData();
   form.append("file", file);
   const { data } = await api.post<IngestResult>("/ingest/orders", form, {

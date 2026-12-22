@@ -1,14 +1,14 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useState, useEffect } from "react";
-import { motion } from "framer-motion";
-import { Eye, EyeOff, ArrowRight } from "lucide-react";
+import { createFileRoute, Navigate } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
+import { AlertTriangle, Clock, Eye, EyeOff } from "lucide-react";
+import GlassCurves from "@/components/GlassCurves";
+import Logo from "@/components/Logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/context/AuthContext";
 import { apiErrorMessage } from "@/lib/api/client";
-import { toast } from "sonner";
-import Logo from "@/components/Logo";
+import { sessionHasExpired } from "@/lib/session";
 
 export const Route = createFileRoute("/login")({
   component: LoginPage,
@@ -16,99 +16,103 @@ export const Route = createFileRoute("/login")({
 
 function LoginPage() {
   const { login, user } = useAuth();
-  const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [expired] = useState(sessionHasExpired);
 
   useEffect(() => {
-    if (user) navigate({ to: "/dashboard", replace: true });
-  }, [user, navigate]);
+    document.title = "Log in | UPCRM";
+  }, []);
+
+  if (user) return <Navigate to="/dashboard" replace />;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
+    setError("");
     try {
       await login(email, password);
-      toast.success("Welcome back!");
-      navigate({ to: "/dashboard", replace: true });
     } catch (err) {
-      toast.error(apiErrorMessage(err, "Could not reach the server"));
-    } finally {
+      setError(apiErrorMessage(err, "Login did not work. Please try again."));
       setLoading(false);
     }
   };
 
   return (
-    <div className="relative min-h-dvh gradient-bg flex items-center justify-center px-4 overflow-hidden">
-      <div className="absolute inset-0 overflow-hidden pointer-events-none">
-        <motion.div
-          animate={{ y: [0, -20, 0], rotate: [0, 5, 0] }}
-          transition={{ duration: 6, repeat: Infinity, ease: "easeInOut" }}
-          className="absolute top-1/4 left-1/4 w-40 h-40 bg-white/5 rounded-full blur-2xl"
-        />
-        <motion.div
-          animate={{ y: [0, 20, 0], rotate: [0, -5, 0] }}
-          transition={{ duration: 8, repeat: Infinity, ease: "easeInOut" }}
-          className="absolute bottom-1/4 right-1/4 w-56 h-56 bg-accent/15 rounded-full blur-3xl"
-        />
+    <div className="relative isolate flex min-h-dvh flex-col overflow-hidden bg-background lg:flex-row">
+      <div className="relative -z-10 h-56 shrink-0 sm:h-72 lg:absolute lg:inset-y-0 lg:right-0 lg:h-auto lg:w-2/3">
+        <GlassCurves className="absolute inset-0 size-full mask-b-from-70% lg:mask-b-from-100% lg:mask-l-from-75%" />
       </div>
 
-      <motion.div
-        initial={{ opacity: 0, y: 30, scale: 0.95 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ duration: 0.6, ease: "easeOut" }}
-        className="glass rounded-3xl p-8 md:p-10 w-full max-w-md shadow-2xl relative"
-      >
-        <div className="flex justify-center mb-8">
-          <Logo variant="light" size="lg" />
-        </div>
+      <main className="flex flex-1 flex-col px-6 pt-8 pb-10 sm:mx-auto sm:w-full sm:max-w-md lg:mx-0 lg:w-[30rem] lg:max-w-none lg:flex-none lg:px-16 lg:py-12">
+        <Logo />
+        <div className="mt-10 lg:my-auto">
+          <h1 className="text-3xl font-semibold tracking-tight lg:text-4xl">Welcome back</h1>
+          <p className="mt-2 text-muted-foreground">Log in to see who to win back today.</p>
 
-        <form onSubmit={handleSubmit} className="space-y-5">
-          <div>
-            <Label className="text-white/80 text-xs uppercase tracking-wider">Email</Label>
-            <Input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-              className="mt-1.5 h-11 bg-white/10 border-white/20 text-white placeholder:text-white/40 focus-visible:bg-white/15 focus-visible:ring-accent"
-            />
-          </div>
-          <div>
-            <Label className="text-white/80 text-xs uppercase tracking-wider">Password</Label>
-            <div className="relative mt-1.5">
+          {expired && !error && (
+            <p
+              role="status"
+              className="mt-6 flex gap-2.5 rounded-lg bg-info-soft p-3 text-sm text-info"
+            >
+              <Clock size={18} className="mt-px shrink-0" aria-hidden="true" />
+              Your session has ended. Please log in again.
+            </p>
+          )}
+          {error && (
+            <p
+              role="alert"
+              className="mt-6 flex gap-2.5 rounded-lg bg-destructive-soft p-3 text-sm text-destructive"
+            >
+              <AlertTriangle size={18} className="mt-px shrink-0" aria-hidden="true" />
+              {error}
+            </p>
+          )}
+
+          <form onSubmit={handleSubmit} className="mt-8 space-y-5">
+            <div className="space-y-2">
+              <Label htmlFor="email">Email</Label>
               <Input
-                type={showPassword ? "text" : "password"}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                id="email"
+                type="email"
+                autoComplete="username"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
                 required
-                className="h-11 pr-10 bg-white/10 border-white/20 text-white placeholder:text-white/40 focus-visible:bg-white/15 focus-visible:ring-accent"
+                className="h-12 bg-card"
               />
-              <button
-                type="button"
-                onClick={() => setShowPassword((v) => !v)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-white/60 hover:text-white"
-              >
-                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-              </button>
             </div>
-          </div>
-
-          <Button
-            type="submit"
-            disabled={loading}
-            className="w-full h-11 mt-2 bg-accent hover:bg-accent/90 text-accent-foreground font-semibold rounded-xl group"
-          >
-            {loading ? "Signing in…" : (
-              <span className="inline-flex items-center gap-2">
-                Sign in <ArrowRight size={16} className="transition-transform group-hover:translate-x-0.5" />
-              </span>
-            )}
-          </Button>
-        </form>
-      </motion.div>
+            <div className="space-y-2">
+              <Label htmlFor="password">Password</Label>
+              <div className="relative">
+                <Input
+                  id="password"
+                  type={showPassword ? "text" : "password"}
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                  className="h-12 bg-card pr-12"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  className="absolute inset-y-0 right-0 grid w-12 cursor-pointer place-items-center rounded-md text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </div>
+            </div>
+            <Button type="submit" disabled={loading} className="h-12 w-full text-base">
+              {loading ? "Logging in…" : "Log in"}
+            </Button>
+          </form>
+        </div>
+      </main>
     </div>
   );
 }

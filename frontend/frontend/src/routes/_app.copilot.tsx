@@ -1,123 +1,155 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { useState, useRef, useEffect } from "react";
-import { useMutation } from "@tanstack/react-query";
-import { motion, AnimatePresence } from "framer-motion";
-import { Send, Bot, User, Sparkles } from "lucide-react";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, Send } from "lucide-react";
+import AdminOnly from "@/components/AdminOnly";
+import PageHeader from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { sendChatMessage } from "@/lib/api/chat";
-import { useNotifications } from "@/context/NotificationContext";
 import { apiErrorMessage } from "@/lib/api/client";
-import { toast } from "sonner";
-import type { ChatMessage } from "@/types";
 
 export const Route = createFileRoute("/_app/copilot")({
-  component: AICopilot,
+  component: CopilotPage,
 });
 
-const SUGGESTED = [
-  "Re-engage customers inactive for 90 days with a 10% discount",
-  "Offer 15% discount to high-value customers",
-  "Promote electronics to frequent buyers",
-  "Create VIP campaign for top 20 spenders",
+const SUGGESTIONS = [
+  "How many customers are inactive?",
+  "Draft an email with 10% off for inactive customers",
+  "Draft a thank-you message for loyal customers",
 ];
 
-function AICopilot() {
-  const { addNotification } = useNotifications();
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [input, setInput] = useState("");
-  const scrollRef = useRef<HTMLDivElement>(null);
+interface Message {
+  id: string;
+  from: "user" | "copilot" | "error";
+  text: string;
+}
 
-  const mutation = useMutation({
-    mutationFn: sendChatMessage,
-    onSuccess: (data) => {
-      const m: ChatMessage = { id: crypto.randomUUID(), role: "assistant", content: data.response, timestamp: new Date() };
-      if (data.response.toLowerCase().includes("draft")) {
-        addNotification({ title: "Copilot answered about a draft", message: "Review drafts on the Campaigns page. Nothing is sent until you launch them.", type: "info" });
-      }
-      setMessages((p) => [...p, m]);
-    },
-    onError: (err) => {
-      const text = apiErrorMessage(err, "Sorry, I encountered an error. Please try again.");
-      setMessages((p) => [...p, { id: crypto.randomUUID(), role: "assistant", content: text, timestamp: new Date() }]);
-      toast.error("AI service error");
-    },
-  });
-
-  useEffect(() => { scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" }); }, [messages, mutation.isPending]);
-
-  const send = (text?: string) => {
-    const msg = (text ?? input).trim();
-    if (!msg) return;
-    setMessages((p) => [...p, { id: crypto.randomUUID(), role: "user", content: msg, timestamp: new Date() }]);
-    setInput("");
-    mutation.mutate(msg);
-  };
-
+function CopilotPage() {
   return (
-    <div className="flex flex-col h-[calc(100dvh-8rem)] max-w-4xl mx-auto">
-      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mb-4">
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight flex items-center gap-2">
-          <Sparkles className="text-accent" size={26} /> AI Copilot
-        </h1>
-        <p className="text-sm text-muted-foreground mt-1">Describe a campaign in plain English — I'll prepare a draft for you to review and launch.</p>
-      </motion.div>
-
-      <div ref={scrollRef} className="flex-1 overflow-y-auto card-elevated rounded-2xl bg-card border border-border p-5 space-y-4">
-        {messages.length === 0 ? (
-          <div className="h-full grid place-items-center text-center">
-            <div className="max-w-md">
-              <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-primary to-accent text-white mb-3">
-                <Sparkles size={24} />
-              </div>
-              <h3 className="font-semibold">How can I help today?</h3>
-              <p className="text-sm text-muted-foreground mt-1 mb-5">Try one of these prompts:</p>
-              <div className="grid gap-2">
-                {SUGGESTED.map((s) => (
-                  <button key={s} onClick={() => send(s)} className="text-left text-sm p-3 rounded-xl bg-secondary/60 hover:bg-secondary border border-border transition-colors">
-                    {s}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        ) : (
-          <AnimatePresence>
-            {messages.map((m) => (
-              <motion.div key={m.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}
-                className={`flex gap-3 ${m.role === "user" ? "flex-row-reverse" : ""}`}>
-                <div className={`grid h-8 w-8 shrink-0 place-items-center rounded-xl ${m.role === "user" ? "bg-primary text-primary-foreground" : "bg-gradient-to-br from-primary to-accent text-white"}`}>
-                  {m.role === "user" ? <User size={15} /> : <Bot size={15} />}
-                </div>
-                <div className={`max-w-[80%] rounded-2xl px-4 py-2.5 text-sm ${m.role === "user" ? "bg-primary text-primary-foreground" : "bg-secondary"}`}>
-                  {m.content}
-                </div>
-              </motion.div>
-            ))}
-          </AnimatePresence>
-        )}
-        {mutation.isPending && (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex gap-3">
-            <div className="grid h-8 w-8 place-items-center rounded-xl bg-gradient-to-br from-primary to-accent text-white"><Bot size={15} /></div>
-            <div className="bg-secondary rounded-2xl px-4 py-3 flex gap-1">
-              {[0, 1, 2].map((i) => (
-                <motion.span key={i} className="h-2 w-2 rounded-full bg-muted-foreground"
-                  animate={{ opacity: [0.3, 1, 0.3] }} transition={{ duration: 1.2, repeat: Infinity, delay: i * 0.15 }} />
-              ))}
-            </div>
-          </motion.div>
-        )}
-      </div>
-
-      <form onSubmit={(e) => { e.preventDefault(); send(); }} className="mt-4 flex gap-2">
-        <input
-          value={input} onChange={(e) => setInput(e.target.value)}
-          placeholder="Re-engage customers inactive for 90 days with a 10% discount"
-          className="flex-1 h-12 px-4 rounded-xl bg-card border border-border focus:outline-none focus:ring-2 focus:ring-primary text-sm"
-        />
-        <Button type="submit" size="lg" className="rounded-xl gap-2" disabled={mutation.isPending}>
-          <Send size={16} /> Send
-        </Button>
-      </form>
+    <div className="space-y-6">
+      <PageHeader
+        title="AI copilot"
+        description="Ask about your customers, or describe a campaign and get a draft. Nothing is sent until you launch the draft."
+        actions={
+          <Button asChild variant="outline" className="h-11 px-5">
+            <Link to="/campaigns">See drafts</Link>
+          </Button>
+        }
+      />
+      <AdminOnly>
+        <Chat />
+      </AdminOnly>
     </div>
   );
 }
+
+function Chat() {
+  const queryClient = useQueryClient();
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [input, setInput] = useState("");
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const add = (from: Message["from"], text: string) =>
+    setMessages((all) => [...all, { id: crypto.randomUUID(), from, text }]);
+
+  const chat = useMutation({
+    mutationFn: sendChatMessage,
+    onSuccess: (data) => add("copilot", data.response),
+    onError: (err) => add("error", apiErrorMessage(err, "The copilot could not answer.")),
+    // The copilot may have saved a draft
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["campaigns"] }),
+  });
+
+  useEffect(() => {
+    const list = listRef.current;
+    if (list) list.scrollTop = list.scrollHeight;
+  }, [messages, chat.isPending]);
+
+  const send = (text: string) => {
+    const message = text.trim();
+    if (!message || chat.isPending) return;
+    add("user", message);
+    setInput("");
+    chat.mutate(message);
+  };
+
+  return (
+    <section className="card-elevated flex h-[65dvh] min-h-96 flex-col rounded-2xl border bg-card">
+      <div
+        ref={listRef}
+        role="log"
+        aria-label="Conversation"
+        tabIndex={0}
+        className="flex-1 space-y-4 overflow-y-auto rounded-t-2xl p-5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:p-6"
+      >
+        {messages.length === 0 && (
+          <div className="flex h-full flex-col justify-center gap-3 sm:mx-auto sm:max-w-md">
+            <h2 className="font-semibold">Try one of these</h2>
+            {SUGGESTIONS.map((text) => (
+              <button
+                key={text}
+                type="button"
+                onClick={() => send(text)}
+                className="min-h-11 cursor-pointer rounded-lg border bg-background px-4 py-2.5 text-left text-sm transition-colors outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {text}
+              </button>
+            ))}
+          </div>
+        )}
+        {messages.map((m) => (
+          <div key={m.id} className={m.from === "user" ? "flex justify-end" : "flex"}>
+            <p
+              className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-line sm:max-w-[70ch] ${BUBBLE[m.from]}`}
+            >
+              {m.from === "error" && (
+                <AlertTriangle
+                  size={16}
+                  className="mr-2 inline-block align-text-bottom"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="sr-only">{m.from === "user" ? "You: " : "Copilot: "}</span>
+              {m.text}
+            </p>
+          </div>
+        ))}
+        {chat.isPending && (
+          <p className="text-sm text-muted-foreground">Thinking. This can take a minute.</p>
+        )}
+      </div>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          send(input);
+        }}
+        className="border-t p-4"
+      >
+        <div className="flex gap-2">
+          <Input
+            aria-label="Message to the copilot"
+            placeholder="Ask a question or describe a campaign"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            maxLength={2000}
+            aria-describedby="copilot-hint"
+            className="h-11 flex-1"
+          />
+          <Button type="submit" className="h-11 px-5" disabled={chat.isPending || !input.trim()}>
+            <Send /> Send
+          </Button>
+        </div>
+        <p id="copilot-hint" className="mt-2 text-xs text-muted-foreground">
+          The copilot does not remember earlier messages, so put everything in one message.
+        </p>
+      </form>
+    </section>
+  );
+}
+
+const BUBBLE = {
+  user: "bg-primary text-primary-foreground",
+  copilot: "bg-secondary",
+  error: "bg-destructive-soft text-destructive",
+};
