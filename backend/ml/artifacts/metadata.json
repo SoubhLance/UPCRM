@@ -1,0 +1,85 @@
+{
+  "chosen_model": "XGBoost",
+  "chosen_threshold": 0.5974778532981873,
+  "thresholds": {
+    "Recency rule": 0.5,
+    "Logistic regression": 0.5737316102399874,
+    "XGBoost": 0.5974778532981873,
+    "1D-CNN": 0.5381414294242859
+  },
+  "threshold_rule": "max Youden J on validation (recency rule: fixed)",
+  "features": [
+    "recency_days",
+    "tenure_days",
+    "frequency",
+    "net_spend",
+    "avg_basket",
+    "avg_items",
+    "invoices_30d",
+    "spend_30d",
+    "invoices_90d",
+    "spend_90d",
+    "invoices_180d",
+    "spend_180d",
+    "n_products",
+    "avg_gap_days",
+    "is_uk"
+  ],
+  "sequence": {
+    "weeks": 52,
+    "channels": [
+      "spend",
+      "invoices",
+      "items"
+    ],
+    "transform": "log1p, then (x - mean) / std"
+  },
+  "label_days": 90,
+  "active_days": 365,
+  "seed": 42,
+  "validation_roc_auc": {
+    "Recency rule": 0.7093345042145949,
+    "Logistic regression": 0.8190930677281629,
+    "XGBoost": 0.8288106118817488,
+    "1D-CNN": 0.8199019001785208
+  },
+  "test_metrics": {
+    "Recency rule": {
+      "ROC-AUC": 0.6618757521414163,
+      "PR-AUC": 0.5983189391443396,
+      "F1": 0.6778242677824268,
+      "Precision": 0.6385892116182572,
+      "Recall": 0.7221961520412952,
+      "Brier": 0.3388927495946259
+    },
+    "Logistic regression": {
+      "ROC-AUC": 0.7641660187284555,
+      "PR-AUC": 0.7348634624255019,
+      "F1": 0.72544597088374,
+      "Precision": 0.6442097596504006,
+      "Recall": 0.8301267010793055,
+      "Brier": 0.21470203011524544
+    },
+    "XGBoost": {
+      "ROC-AUC": 0.7651819328923489,
+      "PR-AUC": 0.7245874010546313,
+      "F1": 0.7257261410788381,
+      "Precision": 0.6504276682781703,
+      "Recall": 0.8207414359455655,
+      "Brier": 0.2152215540409088
+    },
+    "1D-CNN": {
+      "ROC-AUC": 0.7679522175801559,
+      "PR-AUC": 0.7126469383884577,
+      "F1": 0.7326035965598123,
+      "Precision": 0.6278056951423786,
+      "Recall": 0.8793993430314406,
+      "Brier": 0.21459008386168987
+    }
+  },
+  "versions": {
+    "torch": "2.11.0+cu128",
+    "xgboost": "3.3.0",
+    "sklearn": "1.9.0"
+  }
+}
