@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/context/AuthContext";
+import { apiErrorMessage } from "@/lib/api/client";
 import { toast } from "sonner";
 import Logo from "@/components/Logo";
 
@@ -16,8 +17,8 @@ export const Route = createFileRoute("/login")({
 function LoginPage() {
   const { login, user } = useAuth();
   const navigate = useNavigate();
-  const [email, setEmail] = useState("admin@upcrm.com");
-  const [password, setPassword] = useState("admin123");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
 
@@ -28,13 +29,14 @@ function LoginPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
-    const ok = await login(email, password);
-    setLoading(false);
-    if (ok) {
+    try {
+      await login(email, password);
       toast.success("Welcome back!");
       navigate({ to: "/dashboard", replace: true });
-    } else {
-      toast.error("Invalid credentials");
+    } catch (err) {
+      toast.error(apiErrorMessage(err, "Could not reach the server"));
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -105,10 +107,6 @@ function LoginPage() {
               </span>
             )}
           </Button>
-
-          <p className="text-center text-xs text-white/50 pt-2">
-            Demo: any credentials work — JWT integration coming soon.
-          </p>
         </form>
       </motion.div>
     </div>

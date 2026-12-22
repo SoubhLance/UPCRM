@@ -33,12 +33,20 @@ export interface Campaign {
   created_at?: string;
 }
 
+export interface IngestResult {
+  status: string;
+  added: number;
+  skipped: number;
+  skip_reasons: Record<string, number>;
+  skipped_rows: { row: number; reason: string }[];
+  total_in_db: number;
+}
+
 export interface CampaignCreate {
   campaign_name: string;
-  segment?: string;
+  segment: string;
   channel: string;
   message: string;
-  customer_ids?: number[];
 }
 
 export interface Order {

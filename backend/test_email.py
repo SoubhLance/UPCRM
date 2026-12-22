@@ -1,19 +1,15 @@
+"""Try the email settings by hand. Run: python test_email.py
+Sends to the first address in TEST_EMAILS, and only if DRY_RUN=false."""
 import sys
-import os
 
-# Add the current directory to python path
-sys.path.append(os.path.dirname(os.path.abspath(__file__)))
-
+from config import env_list
 from services.email_service import send_email
 
 if __name__ == "__main__":
-    print("Testing SMTP email delivery...")
-    success = send_email(
-        "soubhiksadhuri12@gmail.com",
-        "UPCRM Test Email",
-        "SMTP integration successful."
-    )
-    if success:
-        print("Test script executed successfully!")
+    receivers = env_list("TEST_EMAILS")
+    if not receivers:
+        sys.exit("Add your own address to TEST_EMAILS in backend/.env first.")
+    if send_email(receivers[0], "UPCRM Test Email", "SMTP integration successful."):
+        print("Email sent.")
     else:
-        print("Test script failed to send email.")
+        print("No email was sent. If DRY_RUN is true, this is correct.")

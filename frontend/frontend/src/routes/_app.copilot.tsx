@@ -6,6 +6,7 @@ import { Send, Bot, User, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { sendChatMessage } from "@/lib/api/chat";
 import { useNotifications } from "@/context/NotificationContext";
+import { apiErrorMessage } from "@/lib/api/client";
 import { toast } from "sonner";
 import type { ChatMessage } from "@/types";
 
@@ -30,15 +31,14 @@ function AICopilot() {
     mutationFn: sendChatMessage,
     onSuccess: (data) => {
       const m: ChatMessage = { id: crypto.randomUUID(), role: "assistant", content: data.response, timestamp: new Date() };
-      const lower = data.response.toLowerCase();
-      if (lower.includes("campaign") && (lower.includes("created") || lower.includes("launched"))) {
-        toast.success("Campaign launched successfully!");
-        addNotification({ title: "Campaign Created via AI", message: data.response.slice(0, 100), type: "success" });
+      if (data.response.toLowerCase().includes("draft")) {
+        addNotification({ title: "Copilot answered about a draft", message: "Review drafts on the Campaigns page. Nothing is sent until you launch them.", type: "info" });
       }
       setMessages((p) => [...p, m]);
     },
-    onError: () => {
-      setMessages((p) => [...p, { id: crypto.randomUUID(), role: "assistant", content: "Sorry, I encountered an error. Please try again.", timestamp: new Date() }]);
+    onError: (err) => {
+      const text = apiErrorMessage(err, "Sorry, I encountered an error. Please try again.");
+      setMessages((p) => [...p, { id: crypto.randomUUID(), role: "assistant", content: text, timestamp: new Date() }]);
       toast.error("AI service error");
     },
   });
@@ -59,7 +59,7 @@ function AICopilot() {
         <h1 className="text-2xl sm:text-3xl font-bold tracking-tight flex items-center gap-2">
           <Sparkles className="text-accent" size={26} /> AI Copilot
         </h1>
-        <p className="text-sm text-muted-foreground mt-1">Describe a campaign in plain English — I'll handle the rest.</p>
+        <p className="text-sm text-muted-foreground mt-1">Describe a campaign in plain English — I'll prepare a draft for you to review and launch.</p>
       </motion.div>
 
       <div ref={scrollRef} className="flex-1 overflow-y-auto card-elevated rounded-2xl bg-card border border-border p-5 space-y-4">

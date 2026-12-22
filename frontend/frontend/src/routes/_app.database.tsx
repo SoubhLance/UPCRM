@@ -314,10 +314,12 @@ function DatabaseExplorer() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="All">All Segments</SelectItem>
-                <SelectItem value="High-Value">High-Value</SelectItem>
-                <SelectItem value="Medium-Value">Medium-Value</SelectItem>
-                <SelectItem value="Low-Value">Low-Value</SelectItem>
-                <SelectItem value="Churned">Churned</SelectItem>
+                <SelectItem value="at_risk">at_risk</SelectItem>
+                <SelectItem value="churned">churned</SelectItem>
+                <SelectItem value="high_spender">high_spender</SelectItem>
+                <SelectItem value="loyal">loyal</SelectItem>
+                <SelectItem value="new">new</SelectItem>
+                <SelectItem value="regular">regular</SelectItem>
               </SelectContent>
             </Select>
           )}
@@ -360,7 +362,7 @@ function DatabaseExplorer() {
                   <SelectItem value="running">Running</SelectItem>
                   <SelectItem value="completed">Completed</SelectItem>
                   <SelectItem value="draft">Draft</SelectItem>
-                  <SelectItem value="paused">Paused</SelectItem>
+                  <SelectItem value="failed">Failed</SelectItem>
                 </SelectContent>
               </Select>
             </>

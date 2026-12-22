@@ -7,23 +7,23 @@ class Customer(Base):
     __tablename__ = "customers"
 
     customer_id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, nullable=True)
+    name = Column(String(255), nullable=True)
     age = Column(Integer, nullable=True)
-    gender = Column(String, nullable=True)
-    phone = Column(String, nullable=True)
-    email_addr = Column(String, nullable=True)
-    channel_preference = Column(String, nullable=True)
-    segment = Column(String, nullable=True)
+    gender = Column(String(20), nullable=True)
+    phone = Column(String(32), nullable=True)
+    email_addr = Column(String(255), nullable=True)
+    channel_preference = Column(String(20), nullable=True)
+    segment = Column(String(100), nullable=True)
     total_orders = Column(Integer, default=0)
     total_spent = Column(Float, default=0.0)
     avg_order_value = Column(Float, default=0.0)
-    favorite_category = Column(String, nullable=True)
-    last_order_date = Column(String, nullable=True)
+    favorite_category = Column(String(100), nullable=True)
+    last_order_date = Column(String(32), nullable=True)
     days_since_last_order = Column(Integer, default=0)
     churn = Column(Integer, default=0)
-    last_contacted = Column(String, nullable=True)
+    last_contacted = Column(String(32), nullable=True)
     last_campaign_id = Column(Integer, nullable=True)
-    communication_status = Column(String, nullable=True)
+    communication_status = Column(String(20), nullable=True)
 
     orders = relationship("Order", back_populates="customer", cascade="all, delete-orphan")
     events = relationship("CampaignEvent", back_populates="customer", cascade="all, delete-orphan")
@@ -34,12 +34,12 @@ class Order(Base):
 
     order_id = Column(Integer, primary_key=True, autoincrement=True, index=True)
     customer_id = Column(Integer, ForeignKey("customers.customer_id"), index=True, nullable=False)
-    purchase_date = Column(String, nullable=True)
-    product_category = Column(String, nullable=True)
+    purchase_date = Column(String(32), nullable=True)
+    product_category = Column(String(100), nullable=True)
     product_price = Column(Float, nullable=True)
     quantity = Column(Integer, default=1)
     total_amount = Column(Float, default=0.0)
-    payment_method = Column(String, nullable=True)
+    payment_method = Column(String(50), nullable=True)
     returned = Column(Boolean, default=False)
 
     customer = relationship("Customer", back_populates="orders")
@@ -49,11 +49,11 @@ class Campaign(Base):
     __tablename__ = "campaigns"
 
     campaign_id = Column(Integer, primary_key=True, autoincrement=True, index=True)
-    campaign_name = Column(String, nullable=False)
-    segment = Column(String, nullable=True)
-    channel = Column(String, nullable=True)
+    campaign_name = Column(String(255), nullable=False)
+    segment = Column(String(100), nullable=True)
+    channel = Column(String(20), nullable=True)
     message = Column(Text, nullable=True)
-    status = Column(String, default="draft")
+    status = Column(String(20), default="draft")
     created_at = Column(DateTime, server_default=func.now())
     sent_count = Column(Integer, default=0)
     delivered_count = Column(Integer, default=0)
@@ -70,9 +70,31 @@ class CampaignEvent(Base):
     event_id = Column(Integer, primary_key=True, autoincrement=True, index=True)
     campaign_id = Column(Integer, ForeignKey("campaigns.campaign_id"), index=True, nullable=False)
     customer_id = Column(Integer, ForeignKey("customers.customer_id"), index=True, nullable=False)
-    channel = Column(String, nullable=False)
-    status = Column(String, nullable=False)  # sent, delivered, opened, clicked, failed
+    channel = Column(String(20), nullable=False)
+    status = Column(String(20), nullable=False)  # sent, delivered, opened, clicked, failed
     event_time = Column(DateTime, server_default=func.now())
 
     campaign = relationship("Campaign", back_populates="events")
     customer = relationship("Customer", back_populates="events")
+
+
+class CampaignTarget(Base):
+    """Who a draft campaign is for. Kept in its own table so that databases
+    made by an older version keep working without a migration."""
+    __tablename__ = "campaign_targets"
+
+    campaign_id = Column(Integer, ForeignKey("campaigns.campaign_id"), primary_key=True, autoincrement=False)
+    filters = Column(Text, nullable=False)  # JSON of AudienceFilters
+
+
+class AuditLog(Base):
+    """One row for every time a hidden email or phone was shown."""
+    __tablename__ = "audit_logs"
+
+    audit_id = Column(Integer, primary_key=True, autoincrement=True, index=True)
+    actor_email = Column(String(255), nullable=False)
+    actor_role = Column(String(20), nullable=False)
+    action = Column(String(50), nullable=False)
+    customer_id = Column(Integer, index=True, nullable=False)
+    field = Column(String(20), nullable=False)
+    created_at = Column(DateTime, server_default=func.now(), nullable=False)

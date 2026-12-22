@@ -25,7 +25,7 @@ export default function Logo({ variant = "dark", size = "md" }: LogoProps) {
         <span className={crmColor}>CRM</span>
       </h1>
       <p className={`${tagline} ${taglineColor} font-bold tracking-[0.3em] uppercase mt-1`}>
-        Xeno_CRM
+        Customer retention
       </p>
     </div>
   );

@@ -1,5 +1,5 @@
 import { api } from "./client";
-import type { Order } from "@/types";
+import type { IngestResult, Order } from "@/types";
 
 export interface OrderQuery {
   search?: string;
@@ -14,10 +14,11 @@ export async function getOrders(params: OrderQuery = {}): Promise<Order[]> {
   return data;
 }
 
-export async function ingestOrders(file: File, onProgress?: (pct: number) => void) {
+export async function ingestOrders(file: File, onProgress?: (pct: number) => void): Promise<IngestResult> {
   const form = new FormData();
   form.append("file", file);
-  const { data } = await api.post("/ingest/orders", form, {
+  const { data } = await api.post<IngestResult>("/ingest/orders", form, {
+    timeout: 180000,
     headers: { "Content-Type": "multipart/form-data" },
     onUploadProgress: (e) => {
       if (e.total && onProgress) onProgress(Math.round((e.loaded * 100) / e.total));

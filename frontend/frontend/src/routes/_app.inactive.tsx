@@ -14,6 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { getCustomers } from "@/lib/api/customers";
 import { createCampaign } from "@/lib/api/campaigns";
 import { useNotifications } from "@/context/NotificationContext";
+import { apiErrorMessage } from "@/lib/api/client";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/_app/inactive")({
@@ -31,7 +32,7 @@ function InactivePage() {
 
   const { data: customers = [], isLoading } = useQuery({
     queryKey: ["inactive-customers"],
-    queryFn: () => getCustomers({ days_inactive_min: 90, limit: 100 }),
+    queryFn: () => getCustomers({ segment: "inactive_customers", limit: 100 }),
     retry: false,
   });
 
@@ -47,7 +48,7 @@ function InactivePage() {
       queryClient.invalidateQueries({ queryKey: ["campaigns"] });
       setShowCreate(false);
     },
-    onError: () => toast.error("Failed to create campaign"),
+    onError: (err) => toast.error(apiErrorMessage(err, "Failed to create campaign")),
   });
 
   const filtered = customers.filter((c) =>
@@ -58,7 +59,7 @@ function InactivePage() {
     <div className="space-y-6">
       <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
         <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Inactive Customers</h1>
-        <p className="text-sm text-muted-foreground mt-1">Customers who haven't ordered in 90+ days.</p>
+        <p className="text-sm text-muted-foreground mt-1">Customers who haven't ordered for more than 90 days.</p>
       </motion.div>
 
       <motion.div
@@ -154,8 +155,7 @@ function InactivePage() {
             <Button variant="outline" onClick={() => setShowCreate(false)}>Cancel</Button>
             <Button
               onClick={() => mutation.mutate({
-                campaign_name: campaignName, channel, message, segment: "Churned",
-                customer_ids: customers.map((c) => c.customer_id),
+                campaign_name: campaignName, channel, message, segment: "inactive_customers",
               })}
               disabled={mutation.isPending}
             >{mutation.isPending ? "Launching…" : "Launch Campaign"}</Button>

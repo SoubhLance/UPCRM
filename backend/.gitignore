@@ -13,7 +13,6 @@ env/
 
 # Databases
 db/*.db
-db/xeno_crm.db
 db/
 
 # IDE files

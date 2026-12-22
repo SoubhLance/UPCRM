@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { Mail, CheckCircle2, Eye, MousePointerClick, AlertTriangle, ArrowLeft } from "lucide-react";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend } from "recharts";
@@ -8,7 +8,10 @@ import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import StatCard from "@/components/cards/StatCard";
 import StatusBadge from "@/components/cards/StatusBadge";
-import { getCampaign } from "@/lib/api/campaigns";
+import { getCampaign, launchCampaign } from "@/lib/api/campaigns";
+import { apiErrorMessage } from "@/lib/api/client";
+import { useAuth } from "@/context/AuthContext";
+import { toast } from "sonner";
 
 export const Route = createFileRoute("/_app/campaigns/$id")({
   component: CampaignDetails,
@@ -21,6 +24,19 @@ function CampaignDetails() {
   const navigate = useNavigate();
   const { data: c, isLoading } = useQuery({
     queryKey: ["campaign", id], queryFn: () => getCampaign(Number(id)), enabled: !!id, retry: false,
+    // Follow a running campaign until it is completed or failed
+    refetchInterval: (query) => (query.state.data?.status === "running" ? 2000 : false),
+  });
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const launch = useMutation({
+    mutationFn: () => launchCampaign(Number(id)),
+    onSuccess: () => {
+      toast.success("Campaign launched");
+      queryClient.invalidateQueries({ queryKey: ["campaign", id] });
+      queryClient.invalidateQueries({ queryKey: ["campaigns"] });
+    },
+    onError: (err) => toast.error(apiErrorMessage(err, "Could not launch the campaign")),
   });
 
   if (isLoading) {
@@ -69,7 +85,14 @@ function CampaignDetails() {
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">{c.campaign_name}</h1>
           <p className="text-sm text-muted-foreground mt-1">{c.channel} · {c.segment}</p>
         </div>
-        <StatusBadge status={c.status} />
+        <div className="flex items-center gap-3">
+          <StatusBadge status={c.status} />
+          {c.status === "draft" && user?.role === "admin" && (
+            <Button onClick={() => launch.mutate()} disabled={launch.isPending}>
+              {launch.isPending ? "Launching…" : "Launch campaign"}
+            </Button>
+          )}
+        </div>
       </motion.div>
 
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4">

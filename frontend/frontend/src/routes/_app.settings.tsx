@@ -44,7 +44,7 @@ function SettingsPage() {
         <div className="grid grid-cols-2 gap-4 text-sm">
           <div><p className="text-xs text-muted-foreground">Name</p><p className="font-medium mt-0.5">{user?.name || "Admin"}</p></div>
           <div><p className="text-xs text-muted-foreground">Email</p><p className="font-medium mt-0.5">{user?.email || "admin@upcrm.com"}</p></div>
-          <div><p className="text-xs text-muted-foreground">Role</p><p className="font-medium mt-0.5">Administrator</p></div>
+          <div><p className="text-xs text-muted-foreground">Role</p><p className="font-medium mt-0.5 capitalize">{user?.role || "—"}</p></div>
           <div><p className="text-xs text-muted-foreground">Plan</p><p className="font-medium mt-0.5">Enterprise</p></div>
         </div>
       </motion.div>

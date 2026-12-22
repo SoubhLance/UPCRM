@@ -8,6 +8,22 @@ Built as an end-to-end full-stack system using **React + TypeScript + FastAPI + 
 
 ---
 
+# ▶️ Run the backend
+
+```text
+cd backend
+pip install -r requirements-dev.txt
+copy .env.example .env          (then fill in the values, see the comments)
+python hash_password.py         (makes a password hash for .env)
+python seed.py                  (loads the built-in demo data)
+uvicorn main:app --reload
+pytest                          (uses a temporary database)
+```
+
+Two roles: **admin** (everything) and **viewer** (read only). Emails and phones are masked. An admin can show one at a time, and each time is written to `audit_logs`.
+
+---
+
 # ✨ Features
 
 * 🤖 AI Campaign Copilot (Natural Language Campaign Creation)
@@ -69,7 +85,8 @@ Analytics Dashboard
 
 ## Database
 
-* MySQL
+* SQLite (default, local file)
+* MySQL (set `DATABASE_URL`)
 
 ## AI Stack
 
@@ -159,7 +176,7 @@ The AI Agent:
 1. Understands user intent.
 2. Selects appropriate segment.
 3. Generates personalized content.
-4. Creates and launches campaigns.
+4. Saves a draft campaign. An admin reviews and launches it.
 5. Updates analytics automatically.
 
 ---
@@ -306,9 +323,11 @@ Inspect message lifecycle events.
 
 # 📧 SMTP Email Delivery
 
-To avoid disturbing real dataset users, real email delivery is redirected to the developer email address while preserving the same campaign execution workflow.
+Campaign messages are simulated. The only real email is an optional summary after a campaign.
 
-Dataset email addresses are never contacted directly.
+`send_email()` refuses every address that is not in `TEST_EMAILS`, and sends nothing while `DRY_RUN=true` (the default).
+
+Dataset email addresses are never contacted.
 
 ---
 

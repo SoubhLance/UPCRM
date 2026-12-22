@@ -16,6 +16,11 @@ export async function createCampaign(payload: CampaignCreate): Promise<Campaign>
   return data;
 }
 
+export async function launchCampaign(id: number): Promise<Campaign> {
+  const { data } = await api.post<Campaign>(`/campaigns/${id}/launch`);
+  return data;
+}
+
 export interface CampaignEventsQuery {
   search?: string;
   limit?: number;

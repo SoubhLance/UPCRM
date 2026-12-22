@@ -8,7 +8,10 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { getCustomers } from "@/lib/api/customers";
+import { getCustomers, revealContact } from "@/lib/api/customers";
+import { apiErrorMessage } from "@/lib/api/client";
+import { useAuth } from "@/context/AuthContext";
+import { toast } from "sonner";
 import type { Customer } from "@/types";
 import StatusBadge from "@/components/cards/StatusBadge";
 
@@ -16,12 +19,14 @@ export const Route = createFileRoute("/_app/customers")({
   component: Customers,
 });
 
-const SEGMENTS = ["All", "High-Value", "Medium-Value", "Low-Value", "Churned"];
-const CHANNELS = ["All", "Email", "SMS", "Push"];
+const SEGMENTS = ["All", "at_risk", "churned", "high_spender", "loyal", "new", "regular"];
+const CHANNELS = ["All", "Email", "SMS", "WhatsApp"];
 const GENDERS = ["All", "Male", "Female", "Other"];
 const PAGE_SIZE = 20;
 
 function Customers() {
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
   const [search, setSearch] = useState("");
   const [segment, setSegment] = useState("All");
   const [channel, setChannel] = useState("All");
@@ -75,7 +80,7 @@ function Customers() {
         <div className="flex flex-wrap gap-3">
           <div className="relative flex-1 min-w-[200px]">
             <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-            <Input placeholder="Search by name, email, phone…" value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} className="pl-9 h-10 rounded-xl" />
+            <Input placeholder={isAdmin ? "Search by name, email, phone…" : "Search by name…"} value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} className="pl-9 h-10 rounded-xl" />
           </div>
           <Select value={segment} onValueChange={setSegment}>
             <SelectTrigger className="w-[150px] h-10 rounded-xl"><SelectValue placeholder="Segment" /></SelectTrigger>
@@ -171,8 +176,8 @@ function Customers() {
                 </div>
               </DialogHeader>
               <div className="space-y-3 mt-4">
-                <Row icon={<Mail size={14} />} label="Email" value={selected.email_addr} />
-                <Row icon={<Phone size={14} />} label="Phone" value={selected.phone} />
+                <ContactRow key={`email-${selected.customer_id}`} icon={<Mail size={14} />} label="Email" field="email" customerId={selected.customer_id} masked={selected.email_addr} canReveal={isAdmin} />
+                <ContactRow key={`phone-${selected.customer_id}`} icon={<Phone size={14} />} label="Phone" field="phone" customerId={selected.customer_id} masked={selected.phone} canReveal={isAdmin} />
                 <Row icon={<MapPin size={14} />} label="City" value={selected.city} />
               </div>
               <div className="grid grid-cols-3 gap-3 mt-4">
@@ -190,6 +195,27 @@ function Customers() {
           )}
         </DialogContent>
       </Dialog>
+    </div>
+  );
+}
+
+function ContactRow({ icon, label, field, customerId, masked, canReveal }: {
+  icon: React.ReactNode; label: string; field: "email" | "phone"; customerId: number; masked?: string; canReveal: boolean;
+}) {
+  const [value, setValue] = useState<string | null>(null);
+  const reveal = async () => {
+    try {
+      setValue(await revealContact(customerId, field));
+    } catch (err) {
+      toast.error(apiErrorMessage(err, "Could not show the value"));
+    }
+  };
+  return (
+    <div className="flex items-center gap-2">
+      <div className="flex-1 min-w-0"><Row icon={icon} label={label} value={value ?? masked} /></div>
+      {canReveal && masked && value === null && (
+        <Button variant="outline" size="sm" onClick={reveal} aria-label={`Show ${field}`}>Show</Button>
+      )}
     </div>
   );
 }
