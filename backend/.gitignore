@@ -32,3 +32,6 @@ __pycache__/
 *.db
 node_modules/
 dist/
+data/raw/
+
+data/processed/
