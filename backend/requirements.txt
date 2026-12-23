@@ -11,3 +11,4 @@ bcrypt
 httpx
 pandas
 openpyxl
+langgraph
