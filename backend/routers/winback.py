@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from agent import runs
+from agent import plans, runs
 from agent.at_risk import at_risk_customers
 from agent.groups import Audience, Group, RunAudience
 from agent.nodes import REASON_LENGTH, TOP_N
@@ -236,6 +236,34 @@ class CheckedText(WithDryRun):
     issues: list[Issue]
 
 
+class PlanCustomer(BaseModel):
+    customer_id: int
+    group: Group
+    days_quiet: int
+    orders: int
+    offer: str  # in words
+
+
+class PlanCard(BaseModel):
+    """A plan of the copilot, built by code. Nothing starts before an admin starts it."""
+    plan_id: str
+    expires_at: datetime  # UTC
+    template_name: str
+    occasion: str
+    valid_until: Optional[date] = None
+    chat_offer: Optional[str] = None  # typed in the chat, for this run only. Empty: the template's offers
+    percent_parts: list[int]  # 25 and 25 if that is how the 50% was typed
+    customers: list[PlanCustomer]
+    left_out: list[int]  # asked for, but emailed in the last 30 days
+    dry_run: bool
+
+
+class StartedPlan(WithDryRun):
+    run_id: Optional[str] = None  # empty if it did not start, then there is a new plan
+    changes: list[str]
+    new_plan: Optional[PlanCard] = None
+
+
 def _call(action, *args) -> dict:
     """Run it, and turn its errors into HTTP errors."""
     try:
@@ -248,7 +276,7 @@ def _call(action, *args) -> dict:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(error))
 
 
-def _no_churn_data(error: Exception) -> HTTPException:
+def no_churn_data(error: Exception) -> HTTPException:
     """No data file, or it does not fit the model."""
     logger.error("The at-risk customers could not be read: %s", type(error).__name__)
     return HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "The churn data or model is not ready")
@@ -264,7 +292,7 @@ def get_at_risk(
     try:
         total, customers = at_risk_customers(risk, limit, offset)
     except (OSError, ValueError) as error:
-        raise _no_churn_data(error)
+        raise no_churn_data(error)
     return {"total": total, "customers": customers}
 
 
@@ -277,8 +305,17 @@ def start_run(body: NewRun, admin: User = Depends(require_admin)):
         try:
             plan = _call(runs.make_chosen_plan, {c.customer_id: c.template_id for c in body.customers})
         except (OSError, ValueError) as error:
-            raise _no_churn_data(error)
+            raise no_churn_data(error)
     return _call(runs.start_run, runs.admin_id(admin.email), plan)
+
+
+@router.post("/plans/{plan_id}/start", response_model=StartedPlan)
+def start_plan(plan_id: str, admin: User = Depends(require_admin)):
+    """Start a plan of the copilot. If something is different now, nothing starts and a new plan comes back."""
+    try:
+        return _call(plans.start_plan, plan_id, runs.admin_id(admin.email))
+    except (OSError, ValueError) as error:
+        raise no_churn_data(error)
 
 
 @router.get("/runs", response_model=RunList)

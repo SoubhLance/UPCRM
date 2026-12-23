@@ -10,6 +10,7 @@ import { Megaphone } from "lucide-react";
 import StatusBadge from "@/components/cards/StatusBadge";
 import DataTable, { type Column } from "@/components/DataTable";
 import PageHeader from "@/components/PageHeader";
+import SimulatedNote from "@/components/SimulatedNote";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/context/AuthContext";
 import { getCampaigns } from "@/lib/api/campaigns";
@@ -61,9 +62,10 @@ function CampaignsList() {
     <div className="space-y-6">
       <PageHeader
         title="Campaigns"
-        description="What you sent and how customers reacted. Drafts wait here until an admin launches them."
+        description="Try out campaigns and see simulated results. Drafts wait here until an admin launches them."
         actions={start}
       />
+      <SimulatedNote />
       <section className="card-elevated overflow-hidden rounded-2xl border bg-card">
         <DataTable
           label="Campaigns"
@@ -76,7 +78,7 @@ function CampaignsList() {
           empty={{
             icon: Megaphone,
             title: "No campaigns yet",
-            description: "Campaigns for inactive customers and copilot drafts show up here.",
+            description: "Campaigns for inactive customers show up here.",
             action: start,
           }}
         />

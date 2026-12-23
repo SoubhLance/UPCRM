@@ -26,7 +26,7 @@ Two roles: **admin** (everything) and **viewer** (read only). Emails and phones 
 
 # ✨ Features
 
-* 🤖 AI Campaign Copilot (Natural Language Campaign Creation)
+* 🤖 AI Copilot (finds customers at risk and prepares win-back emails)
 * 👥 Customer Segmentation Engine
 * 📩 Personalized Message Generation
 * 📧 Email Channel Integration (SMTP)
@@ -163,21 +163,22 @@ events for every communication.
 
 # 🤖 AI Copilot
 
-Marketers can create campaigns using natural language.
+An admin can ask who is at risk and let it prepare win-back emails.
 
 Example:
 
 ```text
-Re-engage customers inactive for 90 days with a 10% discount.
+How many customers are at risk?
+Show the top 5
+Mail them a Christmas sale, 25 plus 25 percent
 ```
 
-The AI Agent:
+The copilot:
 
-1. Understands user intent.
-2. Selects appropriate segment.
-3. Generates personalized content.
-4. Saves a draft campaign. An admin reviews and launches it.
-5. Updates analytics automatically.
+1. Chooses a tool. Code looks up the numbers and writes the answer, never the AI.
+2. Shows a plan with the customers, the offer, the last valid day and test mode or real sending.
+3. Starts nothing. An admin clicks Start within 30 minutes, and everything is checked again.
+4. Never approves or sends. An admin reads and approves every email on the Email approval page.
 
 ---
 
@@ -323,7 +324,7 @@ Inspect message lifecycle events.
 
 # 📧 SMTP Email Delivery
 
-Campaign messages are simulated. The only real email is an optional summary after a campaign.
+Campaign messages are simulated and their results are random. Real emails come from Email approval, and from an optional campaign summary to the address in `CAMPAIGN_SUMMARY_EMAIL`.
 
 `send_email()` refuses every address that is not in `TEST_EMAILS`, and sends nothing while `DRY_RUN=true` (the default).
 
@@ -335,6 +336,8 @@ Dataset email addresses are never contacted.
 
 * `GET /agent/at-risk`: customers with a high, medium or low risk, compared with the others
 * `POST /agent/runs`: start a run for a template and an audience, or for up to 5 chosen customers with a template for each
+* `POST /chat`: ask the copilot. It answers, and can add a plan. Send the `chat_id` back, so it remembers the chat
+* `POST /agent/plans/{plan_id}/start`: start a plan of the copilot, once and within 30 minutes. If something changed, a new plan comes back and nothing starts
 * `GET /agent/runs` and `GET /agent/runs/{run_id}`: all runs, or one run with its drafts
 * `POST /agent/runs/{run_id}/answer`: approve, reject or edit the current draft, or let it be written again (by the AI at most 3 times, as the standard text, or for another template)
 * `POST /agent/runs/{run_id}/check`: check a text while it is typed, nothing is saved

@@ -1,13 +1,11 @@
-import json
-
 import pytest
 from sqlalchemy import event
 from sqlalchemy.dialects import mysql
 from sqlalchemy.schema import CreateTable
 
 from database import engine
-from models import Base, Campaign, CampaignEvent, Order
-from services import ai_agent, campaign_service, channel_client
+from models import Base, Campaign, CampaignEvent, CampaignTarget, Order
+from services import campaign_service, channel_client
 
 
 @pytest.fixture
@@ -80,66 +78,19 @@ def test_sales_trend_is_per_day(admin, customers, db):
     assert len(admin.get("/orders", params={"search": "book"}).json()) == 3
 
 
-def tool_call(name, **arguments):
-    return {"role": "assistant", "tool_calls": [
-        {"id": "1", "type": "function", "function": {"name": name, "arguments": json.dumps(arguments)}},
-    ]}
-
-
-def fake_llm(monkeypatch, answers):
-    calls = []
-
-    async def answer(messages, **kwargs):
-        calls.append(messages[-1])
-        return answers[min(len(calls), len(answers)) - 1]
-
-    monkeypatch.setattr(ai_agent, "call_llm_with_fallback", answer)
-    return calls
-
-
-DRAFT = {"campaign_name": "Come back", "message_template": "Hi {name}", "channel": "auto", "days_inactive_min": 90}
-
-
-def test_copilot_saves_a_draft_and_only_an_admin_launches_it(admin, customers, db, run_now, monkeypatch):
+def test_only_an_admin_launches_a_saved_draft(admin, customers, db, run_now, monkeypatch):
+    """Older versions of the copilot saved drafts. They can still be launched, as a simulation."""
     monkeypatch.setattr(channel_client, "FAILURE_PROBABILITY", 0)
-    fake_llm(monkeypatch, [tool_call("create_draft_campaign", **DRAFT), {"role": "assistant", "content": "Saved"}])
-    assert admin.post("/chat", json={"message": "win them back"}).json() == {"response": "Saved"}
-    campaign = db.query(Campaign).one()
-    assert campaign.status == "draft" and db.query(CampaignEvent).count() == 0
-
-    url = f"/campaigns/{campaign.campaign_id}/launch"
+    draft = Campaign(campaign_name="Come back", channel="auto", message="Hi {name}", segment="custom filters", status="draft")
+    db.add(draft)
+    db.flush()
+    db.add(CampaignTarget(campaign_id=draft.campaign_id, filters='{"days_inactive_min": 90}'))
+    db.commit()
+    url = f"/campaigns/{draft.campaign_id}/launch"
     assert admin.post(url).status_code == 200
     assert {e.customer_id for e in db.query(CampaignEvent)} == {3}  # the audience of the draft
     assert admin.post(url).status_code == 409
     assert admin.post("/campaigns/999/launch").status_code == 404
-
-
-@pytest.mark.parametrize("tool, changes, message", [
-    ("create_and_launch_campaign", {}, "Unknown tool"),
-    ("launch_campaign", {}, "Unknown tool"),
-    ("create_draft_campaign", {"segment": "nobody"}, "Unknown segment"),
-    ("create_draft_campaign", {"gender": "Female"}, "gender"),
-    ("create_draft_campaign", {"days_inactive_min": None}, "at least one filter"),
-    ("create_draft_campaign", {"days_inactive_min": 5000}, "No customers"),
-])
-def test_copilot_tool_errors_create_nothing(customers, db, tool, changes, message):
-    assert message in ai_agent.execute_tool(tool, {**DRAFT, **changes}, db)["error"]
-    assert db.query(Campaign).count() == 0
-
-
-def test_copilot_stops_after_6_steps(admin, customers, monkeypatch):
-    calls = fake_llm(monkeypatch, [tool_call("preview_segment", segment="loyal")])
-    response = admin.post("/chat", json={"message": "loop"})
-    assert len(calls) == 6
-    assert "stopped after 6 steps" in response.json()["response"]
-
-
-@pytest.mark.parametrize("key", ["", "your_gemini_key_here"])
-def test_copilot_without_key(admin, monkeypatch, key):
-    monkeypatch.setenv("GEMINI_API_KEY", key)
-    response = admin.post("/chat", json={"message": "hi"})
-    assert response.status_code == 503
-    assert "GEMINI_API_KEY or GROQ_API_KEY" in response.json()["detail"]
 
 
 def test_mysql_can_create_all_tables():

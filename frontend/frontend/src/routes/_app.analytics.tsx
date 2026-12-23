@@ -7,6 +7,7 @@ import MessageFunnel from "@/components/charts/MessageFunnel";
 import RevenueChart from "@/components/charts/RevenueChart";
 import PageHeader from "@/components/PageHeader";
 import Panel from "@/components/Panel";
+import SimulatedNote from "@/components/SimulatedNote";
 import { EmptyState, ErrorState } from "@/components/StateMessage";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -25,7 +26,7 @@ function AnalyticsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Analytics"
-        description="Sales, customer segments and campaign results in more detail."
+        description="Sales, customer segments and simulated campaign results in more detail."
         actions={
           <Button
             variant="outline"
@@ -85,7 +86,7 @@ function Charts({ data: { kpis, charts } }: { data: Analytics }) {
           note={`${formatNumber(kpis.inactive_customers)} inactive`}
         />
         <StatCard
-          label="Messages sent"
+          label="Simulated messages"
           value={kpis.emails_sent}
           icon={Send}
           note={`${formatNumber(kpis.total_campaigns)} ${kpis.total_campaigns === 1 ? "campaign" : "campaigns"}`}
@@ -113,9 +114,10 @@ function Charts({ data: { kpis, charts } }: { data: Analytics }) {
         </Panel>
       </div>
 
+      <SimulatedNote />
       <Panel
         title="Campaign comparison"
-        note="Messages per campaign, for the last 8 campaigns"
+        note="Simulated messages per campaign, for the last 8 campaigns"
         action={
           <Link
             to="/campaigns"
@@ -133,7 +135,7 @@ function Charts({ data: { kpis, charts } }: { data: Analytics }) {
       </Panel>
 
       {kpis.emails_sent > 0 && (
-        <Panel title="Message results" note="All campaigns together">
+        <Panel title="Message results" note="Simulated, all campaigns together">
           <MessageFunnel
             sent={stage("Sent")}
             delivered={stage("Delivered")}

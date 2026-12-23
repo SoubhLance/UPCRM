@@ -7,6 +7,7 @@ import MessageFunnel from "@/components/charts/MessageFunnel";
 import RevenueChart from "@/components/charts/RevenueChart";
 import PageHeader from "@/components/PageHeader";
 import Panel from "@/components/Panel";
+import SimulatedNote from "@/components/SimulatedNote";
 import { EmptyState, ErrorState } from "@/components/StateMessage";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -37,7 +38,7 @@ function Dashboard() {
     <div className="space-y-6">
       <PageHeader
         title="Dashboard"
-        description="How your customers are doing, and how your campaigns bring them back."
+        description="How your customers are doing, and the simulated results of your campaigns."
         actions={
           <Button asChild className="h-11 px-5">
             <Link to="/inactive">See inactive customers</Link>
@@ -63,6 +64,7 @@ function Dashboard() {
 
       <Panel
         title="Recent campaigns"
+        note="Simulated results"
         action={
           <Link
             to="/campaigns"
@@ -150,14 +152,15 @@ function Numbers({ data }: { data: Analytics }) {
         </Panel>
       </div>
 
+      <SimulatedNote />
       <Panel
         title="Message results"
-        note={`From ${formatNumber(kpis.total_campaigns)} ${kpis.total_campaigns === 1 ? "campaign" : "campaigns"}`}
+        note={`Simulated, from ${formatNumber(kpis.total_campaigns)} ${kpis.total_campaigns === 1 ? "campaign" : "campaigns"}`}
       >
         {kpis.emails_sent === 0 ? (
           <EmptyState
             icon={Megaphone}
-            title="No messages sent yet"
+            title="No simulated messages yet"
             description="After your first campaign you will see how many were delivered, opened and clicked."
           />
         ) : (
@@ -223,7 +226,7 @@ function RecentCampaigns({ campaigns }: { campaigns: Campaign[] }) {
             </div>
             <p className="hidden text-right text-sm text-muted-foreground tabular-nums sm:block">
               {c.sent_count > 0
-                ? `${c.sent_count} sent, ${percent(c.opened_count, c.sent_count)}% opened`
+                ? `Simulated: ${c.sent_count} sent, ${percent(c.opened_count, c.sent_count)}% opened`
                 : "Not sent"}
             </p>
             <StatusBadge status={c.status} />

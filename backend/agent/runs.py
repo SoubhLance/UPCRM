@@ -23,9 +23,9 @@ from sqlalchemy.exc import IntegrityError
 from agent.graph import CHECKPOINT_FILE, EMPTY_STATE, build_graph, run_config, sqlite_checkpointer
 from agent.drafting import make_email
 from agent.explain import explain
-from agent.groups import Audience
+from agent.groups import GROUPS, Audience
 from agent.nodes import TOP_N, as_customer, load_ranked, rewrites_left, template_of
-from agent.offers import is_expired, offer_for, offer_text
+from agent.offers import check_offer, is_expired, offer_for, offer_text
 from agent.sending import QUIET_DAYS, _now, close_log, recently_emailed, saved_results
 from agent.templates import copy_for_run
 from database import SessionLocal
@@ -165,10 +165,11 @@ def make_plan(template_id: int, audience: Audience) -> dict:
     return {**EMPTY_STATE, "template": copy_for_run(template_id), "audience": audience}
 
 
-def make_chosen_plan(chosen: dict[int, int]) -> dict:
+def make_chosen_plan(chosen: dict[int, int], offer: dict | None = None) -> dict:
     """The first state of a run for the customers an admin chose: {customer_id: template_id}.
 
     The customers are already in it, so pick has nothing to do.
+    offer: everyone gets this one, in this run only. Without it the template decides for each group.
     """
     if not 1 <= len(chosen) <= TOP_N:
         raise BadAnswer(f"Choose from 1 to {TOP_N} customers")
@@ -179,6 +180,12 @@ def make_chosen_plan(chosen: dict[int, int]) -> dict:
     if unknown := [number for number in chosen if number not in ranked.index]:
         raise BadAnswer(f"No customer in the churn data with ID {', '.join(map(str, unknown))}")
     copies = {template_id: copy_for_run(template_id) for template_id in set(chosen.values())}
+    if offer:
+        try:
+            offer = check_offer(offer)
+        except ValueError as error:
+            raise BadAnswer(str(error)) from None
+        copies = {number: {**copy, "offers": dict.fromkeys(GROUPS, offer)} for number, copy in copies.items()}
     customers = [{**as_customer(row), "template": copies[chosen[int(row.Index)]]}
                  for row in ranked.loc[list(chosen)].itertuples()]
     return {**EMPTY_STATE, "audience": "chosen", "customers": customers}
@@ -233,13 +240,23 @@ def _launch(run_id: str, run_input, lock: sqlite3.Connection) -> threading.Threa
     return thread
 
 
-def start_run(started_by: str, plan: dict) -> dict:
-    """plan comes from make_plan or make_chosen_plan."""
-    run_id = uuid.uuid4().hex[:12]
+def new_id() -> str:
+    return uuid.uuid4().hex[:12]
+
+
+def was_started(run_id: str) -> bool:
+    return _find(run_id) is not None
+
+
+def start_run(started_by: str, plan: dict, run_id: str | None = None) -> dict:
+    """plan comes from make_plan or make_chosen_plan. A run_id can be used only once."""
+    run_id = run_id or new_id()
     lock = _try_lock()
     if lock is None:
         raise _another_is_active()
     try:
+        if was_started(run_id):
+            raise RunConflict("This plan was already started")
         _make_active(run_id, started_by, plan)
         _launch(run_id, plan, lock)
     except BaseException:

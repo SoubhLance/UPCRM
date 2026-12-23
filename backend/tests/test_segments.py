@@ -1,8 +1,8 @@
 import pytest
 
+from agent.copilot import Turn
 from models import Campaign
 from services import campaign_service
-from services.ai_agent import execute_tool
 
 PAYLOAD = {"campaign_name": "Test", "channel": "email", "message": "Hi {name}, 10% off"}
 
@@ -35,9 +35,11 @@ def test_known_segment_targets_only_its_customers(admin, customers, launched, se
     assert launched == [ids]
 
 
-def test_inactive_is_more_than_90_days_everywhere(admin, customers, db):
+def test_inactive_is_more_than_90_days_everywhere(admin, customers):
     """The customers have 89, 90 and 91 days, so exactly one is inactive."""
     assert admin.get("/analytics").json()["kpis"]["inactive_customers"] == 1
     assert len(admin.get("/customers", params={"segment": "inactive_customers"}).json()) == 1
     assert len(admin.get("/customers", params={"days_inactive_min": 90}).json()) == 1
-    assert execute_tool("query_segment", {"days_inactive_min": 90}, db)["customer_count"] == 1
+    turn = Turn([], [], "admin")
+    turn.use("count_shop_customers", '{"days_inactive_min": 90}')
+    assert turn.parts[0].startswith("**1 customer**")

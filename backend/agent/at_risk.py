@@ -1,4 +1,5 @@
 """The at-risk list for the API. It uses the same ranking as pick."""
+from agent.groups import GROUPS, Group
 from agent.nodes import as_customer, load_ranked
 from agent.sending import recently_emailed
 from database import SessionLocal
@@ -28,3 +29,29 @@ def at_risk_customers(risk: str | None, limit: int, offset: int) -> tuple[int, l
     not_now = recently_emailed()
     return len(ranked), [{**c, "last_email_status": statuses.get(c["customer_id"]),
                           "recently_emailed": c["customer_id"] in not_now} for c in page]
+
+
+def group_counts() -> dict[Group, int]:
+    counts = load_ranked()["group"].value_counts()
+    return {group: int(counts.get(group, 0)) for group in GROUPS}
+
+
+def best_to_email(count: int, group: Group | None = None) -> tuple[list[dict], list[int]]:
+    """Return (the best customers who can be emailed now, the IDs left out because of a recent email).
+
+    Only those who would have been in the list count as left out, not everyone with a recent email.
+    """
+    ranked = load_ranked()
+    if group:
+        ranked = ranked[ranked["group"] == group]
+    not_now = recently_emailed()
+    found, left_out = [], []
+    for row in ranked.itertuples():
+        if len(found) == count:
+            break
+        if int(row.Index) in not_now:
+            left_out.append(int(row.Index))
+        else:
+            found.append(as_customer(row))
+    statuses = last_statuses([c["customer_id"] for c in found])
+    return [{**c, "last_email_status": statuses.get(c["customer_id"])} for c in found], left_out

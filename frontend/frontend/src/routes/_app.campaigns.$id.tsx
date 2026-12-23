@@ -7,6 +7,7 @@ import StatusBadge from "@/components/cards/StatusBadge";
 import MessageFunnel from "@/components/charts/MessageFunnel";
 import PageHeader from "@/components/PageHeader";
 import Panel from "@/components/Panel";
+import SimulatedNote from "@/components/SimulatedNote";
 import { EmptyState, ErrorState } from "@/components/StateMessage";
 import {
   AlertDialog,
@@ -85,7 +86,9 @@ function Details({ campaign: c }: { campaign: Campaign }) {
       <PageHeader
         title={c.campaign_name}
         description={
-          c.status === "running" ? "Sending now. This page updates by itself." : undefined
+          c.status === "running"
+            ? "The simulation is running. This page updates by itself."
+            : undefined
         }
         actions={
           <div className="flex items-center gap-3">
@@ -94,7 +97,8 @@ function Details({ campaign: c }: { campaign: Campaign }) {
           </div>
         }
       />
-      <Panel title="Results">
+      <SimulatedNote />
+      <Panel title="Results" note="Simulated">
         {c.sent_count === 0 ? (
           <EmptyState
             icon={Send}
@@ -162,7 +166,7 @@ function LaunchButton({ campaign }: { campaign: Campaign }) {
           <AlertDialogTitle>Launch this campaign?</AlertDialogTitle>
           <AlertDialogDescription>
             "{campaign.campaign_name}" starts right away and cannot be stopped. Delivery is
-            simulated for now, so no customer gets a real message.
+            simulated, so no customer gets a real message.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

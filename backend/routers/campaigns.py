@@ -59,7 +59,7 @@ def create_campaign(body: CampaignCreateSchema, db: Session = Depends(get_db)):
 
 @router.post("/campaigns/{campaign_id}/launch", response_model=CampaignSchema, dependencies=[Depends(require_admin)])
 def launch_campaign(campaign_id: int, db: Session = Depends(get_db)):
-    """Launch a draft, for example one the copilot made. Only a person can do this."""
+    """Launch a saved draft. Only a person can do this. Delivery is simulated."""
     campaign = db.get(Campaign, campaign_id)
     if not campaign:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Campaign not found")

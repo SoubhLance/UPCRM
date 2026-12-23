@@ -69,9 +69,6 @@ class AudienceFilters(BaseModel):
     favorite_category: Optional[str] = None
     churn: Optional[int] = None
 
-    def is_empty(self) -> bool:
-        return not self.model_dump(exclude_none=True)
-
 
 def apply_filters(db: Session, query, filters: AudienceFilters):
     if filters.days_inactive_min is not None:

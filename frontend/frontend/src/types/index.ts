@@ -73,8 +73,43 @@ export interface CampaignEvent {
   customer_name?: string;
 }
 
-export interface ChatResponse {
-  response: string;
+/** A plan of the copilot. The backend builds every part of it, the AI does not. */
+export interface CopilotPlan {
+  plan_id: string;
+  /** In UTC. */
+  expires_at: string;
+  template_name: string;
+  occasion: string;
+  valid_until: string | null;
+  /** An offer that was typed in the chat, only for this run. Empty: the offers of the template. */
+  chat_offer: string | null;
+  /** 25 and 25, if that is how 50% was typed. */
+  percent_parts: number[];
+  customers: {
+    customer_id: number;
+    group: OfferGroup;
+    days_quiet: number;
+    orders: number;
+    offer: string;
+  }[];
+  /** Asked for, but emailed in the last 30 days. */
+  left_out: number[];
+  dry_run: boolean;
+}
+
+export interface ChatAnswer {
+  /** Send it with the next message, so the copilot remembers this chat. */
+  chat_id: string;
+  /** Simple Markdown, see FormattedText. */
+  text: string;
+  plan: CopilotPlan | null;
+}
+
+export interface StartedPlan {
+  /** Empty if something was different, then nothing started and there is a new plan. */
+  run_id: string | null;
+  changes: string[];
+  new_plan: CopilotPlan | null;
 }
 
 export interface AppNotification {

@@ -12,7 +12,7 @@ ADMIN_ONLY = [
     ("/campaign/create", {}), ("/campaigns/1/launch", None), ("/receipt", {}), ("/chat", {}),
     ("/customers/1/reveal", {"field": "email"}), ("/ingest/customers", None), ("/ingest/orders", None),
     ("/agent/runs", None), ("/agent/runs/1/answer", {}), ("/agent/runs/1/check", {}), ("/agent/runs/1/continue", None),
-    ("/agent/runs/1/cancel", None), ("/agent/templates", {}), ("/agent/templates/1", {}),
+    ("/agent/runs/1/cancel", None), ("/agent/plans/1/start", None), ("/agent/templates", {}), ("/agent/templates/1", {}),
     ("/agent/templates/1/copy", None), ("/agent/templates/1/archive", None),
 ]
 

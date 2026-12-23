@@ -159,22 +159,6 @@ def create_and_launch_campaign(db: Session, campaign_name: str, segment: str, ch
     return campaign
 
 
-def create_draft_campaign(db: Session, campaign_name: str, channel: str, message: str, filters: AudienceFilters) -> tuple[Campaign, int]:
-    """
-    Saves a campaign without sending anything. Returns it with the audience size.
-    """
-    if filters.is_empty():
-        raise ValueError("Give a segment or at least one filter")
-    customer_ids = find_audience(db, filters)
-    campaign = _new_campaign(campaign_name, filters.segment or "custom filters", channel, message, "draft")
-    db.add(campaign)
-    db.flush()
-    db.add(CampaignTarget(campaign_id=campaign.campaign_id, filters=filters.model_dump_json(exclude_none=True)))
-    db.commit()
-    db.refresh(campaign)
-    return campaign, len(customer_ids)
-
-
 def launch_draft(db: Session, campaign: Campaign) -> bool:
     """
     Launches a draft. Returns False if it is not a draft (any more).

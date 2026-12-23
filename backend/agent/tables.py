@@ -5,7 +5,7 @@ from datetime import date
 from sqlalchemy.exc import IntegrityError
 
 from database import SessionLocal, add_missing_column, engine
-from models import AgentEmail, AgentRun, OfferTemplate
+from models import AgentEmail, AgentRun, CopilotChat, CopilotPlan, OfferTemplate
 
 
 def _percents(critical: int, high: int, other: int) -> str:
@@ -25,8 +25,8 @@ FIRST_TEMPLATES = (
 
 def prepare_tables() -> None:
     """Add what is missing. Rows that are already there do not change. Safe to call many times."""
-    for table in (AgentEmail.__table__, AgentRun.__table__, OfferTemplate.__table__):
-        table.create(bind=engine, checkfirst=True)
+    for model in (AgentEmail, AgentRun, OfferTemplate, CopilotPlan, CopilotChat):
+        model.__table__.create(bind=engine, checkfirst=True)
     # Creating a table does nothing if it exists, so newer columns are added one by one
     add_missing_column(AgentEmail.__table__.c.decided_by)
     add_missing_column(AgentRun.__table__.c.cancelled_by)

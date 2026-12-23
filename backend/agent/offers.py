@@ -5,7 +5,8 @@ Only this file writes an offer in words. The LLM never sees one and never writes
 from datetime import date
 from typing import Annotated, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
+from pydantic import (BaseModel, ConfigDict, Field, StrictInt, TypeAdapter, ValidationError, field_validator,
+                      model_validator)
 
 from agent.groups import Group
 
@@ -68,6 +69,14 @@ class MoneyOff(_Offer):
 
 
 Offer = Annotated[Union[PercentOff, FreeDelivery, MoneyOff], Field(discriminator="type")]
+
+
+def check_offer(offer: dict) -> dict:
+    """The same offer, or a ValueError that says why it is not allowed."""
+    try:
+        return TypeAdapter(Offer).validate_python(offer).model_dump()
+    except ValidationError as error:
+        raise ValueError(error.errors()[0]["msg"].removeprefix("Value error, ")) from None
 
 
 class GroupOffers(BaseModel):

@@ -140,6 +140,28 @@ class AgentRun(Base):
     plan = Column(Text, nullable=True)
 
 
+class CopilotPlan(Base):
+    """A plan the copilot showed. Only an admin can start it, once. The run then gets the same ID."""
+    __tablename__ = "copilot_plans"
+
+    plan_id = Column(String(64), primary_key=True)
+    created_by = Column(String(40), nullable=False)  # an admin ID, never an email address
+    created_at = Column(DateTime, nullable=False)  # UTC
+    request = Column(Text, nullable=False)  # JSON: what was asked for, to check it again at the start
+    content = Column(Text, nullable=False)  # JSON: the first state of the run, and what else the card shows
+
+
+class CopilotChat(Base):
+    """What the copilot remembers of one chat. Email addresses are taken out. Deleted after a day."""
+    __tablename__ = "copilot_chats"
+
+    chat_id = Column(String(64), primary_key=True)
+    created_by = Column(String(40), nullable=False)  # an admin ID
+    updated_at = Column(DateTime, nullable=False)  # UTC
+    messages = Column(Text, nullable=False)  # JSON, the last ones only
+    shown = Column(Text, nullable=False)  # JSON: the customer IDs it showed last, this is who "them" means
+
+
 class OfferTemplate(Base):
     """What a win-back run offers to each group. A run copies it, so an edit never changes a started run."""
     __tablename__ = "offer_templates"

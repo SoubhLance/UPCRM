@@ -113,6 +113,7 @@ class CampaignEventSchema(BaseModel):
 
 class ChatMessage(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
+    chat_id: Optional[str] = Field(default=None, max_length=64)  # empty for a new chat
 
 
 class ReceiptSchema(BaseModel):
