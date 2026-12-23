@@ -12,7 +12,10 @@ def send_email(receiver: str, subject: str, body: str, *, with_reason: bool = Fa
     """
     Sends an email using SMTP_SSL. Returns True only when it was really sent.
     With with_reason=True it returns (status, reason) instead, where status is
-    "sent", "refused", "dry_run" or "failed". The reason never has the address.
+    "sent", "refused", "dry_run", "failed" or "unknown". The reason never has the address.
+
+    "unknown" means the email may have gone out: the connection broke during sendmail().
+    Callers must not send it again. Old callers get False for it.
 
     Two safety checks come first:
     1. The receiver must be in TEST_EMAILS.
@@ -44,14 +47,44 @@ def send_email(receiver: str, subject: str, body: str, *, with_reason: bool = Fa
     msg["Subject"] = subject
     msg.attach(MIMEText(body, "plain"))
 
+    # SMTP errors can contain the address, so only the error type is logged
+    server_name = env("SMTP_SERVER", "smtp.gmail.com")
     try:
-        server_name = env("SMTP_SERVER", "smtp.gmail.com")
-        with smtplib.SMTP_SSL(server_name, int(env("SMTP_PORT", "465")), timeout=10.0) as server:
-            server.login(sender, password)
-            server.sendmail(sender, receiver.strip(), msg.as_string())
+        server = smtplib.SMTP_SSL(server_name, int(env("SMTP_PORT", "465")), timeout=10.0)
     except Exception as error:
-        # SMTP errors can contain the address, so only the error type is logged
-        logger.error("Email not sent: %s", type(error).__name__)
-        return result("failed", f"mail server error: {type(error).__name__}")
+        logger.error("Email not sent, could not connect: %s", type(error).__name__)
+        return result("failed", f"could not connect: {type(error).__name__}")
+
+    try:
+        try:
+            server.login(sender, password)
+        except Exception as error:  # nothing was sent yet
+            logger.error("Email not sent, login failed: %s", type(error).__name__)
+            return result("failed", f"login failed: {type(error).__name__}")
+
+        try:
+            server.sendmail(sender, receiver.strip(), msg.as_string())
+        except (smtplib.SMTPSenderRefused, smtplib.SMTPRecipientsRefused, smtplib.SMTPDataError) as error:
+            # The server said no to the sender, the receiver or the content: nothing was delivered
+            logger.error("Email not sent, the mail server refused it: %s", type(error).__name__)
+            return result("failed", f"the mail server refused it: {type(error).__name__}")
+        except Exception as error:
+            # The connection broke while sending. The email may have been delivered.
+            logger.error("Email may or may not be sent: %s", type(error).__name__)
+            return result("unknown", f"connection broke while sending: {type(error).__name__}")
+    finally:
+        _close(server)
     logger.info("Email sent")
     return result("sent")
+
+
+def _close(server) -> None:
+    """Close the connection. An error here does not change the result: the email is already handed over."""
+    try:
+        server.quit()
+    except Exception as error:
+        logger.warning("Error while closing the mail connection: %s", type(error).__name__)
+        try:
+            server.close()
+        except Exception:
+            pass

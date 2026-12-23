@@ -1,3 +1,5 @@
+import smtplib
+
 import pytest
 
 import services.email_service as email_service
@@ -57,3 +59,67 @@ def test_logs_hide_address_and_text(real_mode, monkeypatch, caplog):
     assert len(caplog.records) >= 3
     for secret in ("me@example.com", "customer@mail.test", "My subject", "My text"):
         assert secret not in caplog.text
+
+
+# --- What a broken connection means. "unknown" must never be sent again. ---
+
+def fake_server(monkeypatch, fail_at, error):
+    """A fake mail server that raises error at one step: connect, login, sendmail or quit."""
+    log = []
+
+    class FakeSMTP:
+        def __init__(self, *args, **kwargs):
+            if fail_at == "connect":
+                raise error
+
+        def login(self, user, password):
+            if fail_at == "login":
+                raise error
+
+        def sendmail(self, sender, receiver, message):
+            log.append("sendmail")
+            if fail_at == "sendmail":
+                raise error
+
+        def quit(self):
+            log.append("quit")
+            if fail_at == "quit":
+                raise error
+
+        def close(self):
+            log.append("close")
+
+    monkeypatch.setattr(email_service.smtplib, "SMTP_SSL", FakeSMTP)
+    return log
+
+
+@pytest.mark.parametrize("fail_at, error, status", [
+    ("connect", TimeoutError(), "failed"),
+    ("connect", OSError("no route"), "failed"),
+    ("login", smtplib.SMTPAuthenticationError(535, b"bad login"), "failed"),
+    ("sendmail", smtplib.SMTPSenderRefused(550, b"no", "sender@example.com"), "failed"),
+    ("sendmail", smtplib.SMTPRecipientsRefused({"me@example.com": (550, b"no")}), "failed"),
+    ("sendmail", smtplib.SMTPDataError(554, b"content refused"), "failed"),
+    ("sendmail", TimeoutError(), "unknown"),
+    ("sendmail", smtplib.SMTPServerDisconnected("gone"), "unknown"),
+    ("quit", TimeoutError(), "sent"),
+    ("quit", smtplib.SMTPServerDisconnected("gone"), "sent"),
+])
+def test_status_depends_on_when_the_connection_breaks(real_mode, monkeypatch, caplog, fail_at, error, status):
+    log = fake_server(monkeypatch, fail_at, error)
+    found, reason = send_email("me@example.com", "Hi", "Text", with_reason=True)
+    assert found == status
+    assert "me@example.com" not in reason and "me@example.com" not in caplog.text
+    # Old callers still get True or False
+    fake_server(monkeypatch, fail_at, error)
+    assert send_email("me@example.com", "Hi", "Text") is (status == "sent")
+    if fail_at != "connect":
+        assert "quit" in log  # the connection is always closed
+
+
+def test_checks_still_come_first(real_mode, monkeypatch):
+    log = fake_server(monkeypatch, "sendmail", TimeoutError())
+    assert send_email("customer@mail.test", "Hi", "Text", with_reason=True)[0] == "refused"
+    monkeypatch.setenv("DRY_RUN", "true")
+    assert send_email("me@example.com", "Hi", "Text", with_reason=True)[0] == "dry_run"
+    assert log == []

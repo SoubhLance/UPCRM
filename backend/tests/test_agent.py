@@ -425,6 +425,7 @@ def test_saved_file_has_no_email_address_or_name(shop, llm, tmp_path):
 from agent import run_agent, sending  # noqa: E402
 from database import engine  # noqa: E402
 from models import AgentEmail  # noqa: E402
+from services import email_service as sending_email_service  # noqa: E402
 
 FIRST, SECOND = "first-agent@example.test", "second-agent@example.test"
 
@@ -595,3 +596,29 @@ def test_no_address_or_name_in_either_database(shop, llm, mail, tmp_path, capsys
         for name in (b"Avery", b"Rowan"):
             assert name not in data, where
     assert b"agent_emails" in files["app database"]  # the table is there, so the search means something
+
+
+def test_unknown_from_the_mail_server_is_not_emailed_again(shop, llm, monkeypatch):
+    """A broken connection during sendmail() gives "unknown", and the next pick skips that customer."""
+    monkeypatch.setenv("DRY_RUN", "false")
+    monkeypatch.setenv("TEST_EMAILS", FIRST)
+    monkeypatch.setenv("SMTP_EMAIL", "sender@example.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "fake")
+
+    class BrokenSMTP:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def login(self, user, password):
+            pass
+
+        def sendmail(self, sender, receiver, message):
+            raise TimeoutError()
+
+        def quit(self):
+            pass
+
+    monkeypatch.setattr(sending_email_service.smtplib, "SMTP_SSL", BrokenSMTP)
+    values = decide(build_graph(InMemorySaver()), "a", "r", "r", "r", "r")
+    assert values["results"][0]["status"] == "unknown" and rows()[106][1] == "unknown"
+    assert 106 not in [c["customer_id"] for c in nodes.pick(EMPTY)["customers"]]

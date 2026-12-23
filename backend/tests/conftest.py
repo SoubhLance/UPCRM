@@ -74,6 +74,12 @@ def smtp(monkeypatch):
         def sendmail(self, sender, receiver, message):
             sent.append(receiver)
 
+        def quit(self):
+            pass
+
+        def close(self):
+            pass
+
     monkeypatch.setattr(email_service.smtplib, "SMTP_SSL", FakeSMTP)
     return sent
 
