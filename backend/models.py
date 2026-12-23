@@ -116,7 +116,23 @@ class AgentEmail(Base):
     customer_id = Column(Integer, nullable=False, index=True)
     buyer_type = Column(String(20), nullable=False)
     decision = Column(String(20), nullable=False)  # approved or rejected
-    # sending, sent, dry_run, refused, failed, skipped, unknown or rejected
+    # sending, sent, dry_run, refused, failed, skipped, unknown, rejected or cancelled
     status = Column(String(20), nullable=False)
     reason = Column(String(200), nullable=False, default="")
     time = Column(DateTime, nullable=False)  # UTC, when the status last changed
+    # Who approved or rejected: an admin ID like "admin-1a2b3c4d", never an email address,
+    # or "terminal". Empty for rows from before this column existed.
+    decided_by = Column(String(40), nullable=True)
+
+
+class AgentRun(Base):
+    """One row per win-back run, from the API or the terminal. The checkpointer saves the run itself."""
+    __tablename__ = "agent_runs"
+
+    run_id = Column(String(64), primary_key=True)
+    started_by = Column(String(40), nullable=False)  # an admin ID or "terminal", never an email address
+    started_at = Column(DateTime, nullable=False)  # UTC
+    # 1 while the run is active, empty when it is finished or cancelled. Unique, so the database
+    # itself refuses a second active run.
+    active = Column(Integer, nullable=True, unique=True)
+    cancelled_by = Column(String(40), nullable=True)  # an admin ID, empty if it was not cancelled

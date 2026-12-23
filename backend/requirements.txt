@@ -1,4 +1,4 @@
-# API server. The ML scripts in ml/ use their own packages from the venv.
+# API server. Training in ml/ needs more packages from the venv.
 fastapi
 uvicorn
 pydantic
@@ -13,3 +13,6 @@ pandas
 openpyxl
 langgraph
 langgraph-checkpoint-sqlite
+# To run the saved churn model
+xgboost
+scikit-learn

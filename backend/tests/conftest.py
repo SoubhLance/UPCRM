@@ -40,6 +40,7 @@ os.environ.update({
 from fastapi.testclient import TestClient  # noqa: E402
 
 import services.email_service as email_service  # noqa: E402
+from agent import runs  # noqa: E402
 from database import SessionLocal, engine  # noqa: E402
 from main import app  # noqa: E402
 from models import Base, Customer  # noqa: E402
@@ -82,6 +83,16 @@ def smtp(monkeypatch):
 
     monkeypatch.setattr(email_service.smtplib, "SMTP_SSL", FakeSMTP)
     return sent
+
+
+@pytest.fixture(autouse=True)
+def run_file(tmp_path, monkeypatch):
+    """The API saves its runs in a temporary file, never in backend/db/."""
+    path = tmp_path / "api_runs.sqlite"
+    monkeypatch.setattr(runs, "CHECKPOINT_FILE", path)
+    yield path
+    for thread in list(runs._threads):
+        thread.join(10)
 
 
 @pytest.fixture

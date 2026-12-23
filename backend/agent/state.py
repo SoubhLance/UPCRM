@@ -33,11 +33,12 @@ class Decision(TypedDict):
     customer_id: int
     decision: Literal["approved", "rejected"]
     reason: str  # why it was rejected, empty when approved
+    decided_by: str  # an admin ID, never an email address, or "terminal"
 
 
 class SendResult(TypedDict):
     customer_id: int
-    # sent, dry_run, refused, failed, skipped or unknown. A rejected draft is "rejected".
+    # sent, dry_run, refused, failed, skipped, unknown or cancelled. A rejected draft is "rejected".
     status: str
     reason: str  # short, never an address or a name
 

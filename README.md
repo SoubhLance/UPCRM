@@ -331,6 +331,19 @@ Dataset email addresses are never contacted.
 
 ---
 
+# 💌 Win-back Agent API (admin only)
+
+* `GET /agent/at-risk`: customers with a high, medium or low risk, compared with the others
+* `POST /agent/runs`: start a run, the drafts are written in the background
+* `GET /agent/runs` and `GET /agent/runs/{run_id}`: all runs, or one run with its drafts
+* `POST /agent/runs/{run_id}/answer`: approve, reject or edit the current draft
+* `POST /agent/runs/{run_id}/continue`: go on with a run that stopped, for example after a restart
+* `POST /agent/runs/{run_id}/cancel`: end a waiting or stopped run for good
+
+Only one run can be active in total, in the API and in the terminal (`agent/run_agent.py`). Every response to an admin says if `DRY_RUN` is on.
+
+---
+
 # 🔐 Design Philosophy
 
 UPCRM follows:

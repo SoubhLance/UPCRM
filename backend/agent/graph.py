@@ -15,6 +15,20 @@ from agent.state import WinBackState
 # The saved runs. backend/db/ is in .gitignore. The state has no names or email addresses.
 CHECKPOINT_FILE = Path(__file__).resolve().parents[1] / "db" / "agent_runs.sqlite"
 
+EMPTY_STATE = {
+    "customers": [],
+    "drafts": [],
+    "problems": [],
+    "decisions": [],
+    "results": [],
+    "summary": {},
+}
+RECURSION_LIMIT = 200  # every approve, reject or edit is one more step
+
+
+def run_config(run_id: str) -> dict:
+    return {"configurable": {"thread_id": run_id}, "recursion_limit": RECURSION_LIMIT}
+
 
 def build_graph(checkpointer=None):
     """Without a checkpointer the run cannot pause, so approve needs one."""

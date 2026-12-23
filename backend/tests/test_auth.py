@@ -10,6 +10,8 @@ from main import app
 ADMIN_ONLY = [
     ("/campaign/create", {}), ("/campaigns/1/launch", None), ("/receipt", {}), ("/chat", {}),
     ("/customers/1/reveal", {"field": "email"}), ("/ingest/customers", None), ("/ingest/orders", None),
+    ("/agent/runs", None), ("/agent/runs/1/answer", {}), ("/agent/runs/1/continue", None),
+    ("/agent/runs/1/cancel", None),
 ]
 
 
@@ -79,7 +81,7 @@ def test_viewer_cannot_change_anything(viewer, path, body):
 def test_every_post_route_is_admin_only():
     posts = {path for method, path in api_routes() if method == "POST"} - {"/auth/login"}
     listed = {path.replace("/1/", "/{id}/") for path, _ in ADMIN_ONLY}
-    assert {p.replace("{customer_id}", "{id}").replace("{campaign_id}", "{id}") for p in posts} == listed
+    assert {p.replace("{customer_id}", "{id}").replace("{campaign_id}", "{id}").replace("{run_id}", "{id}") for p in posts} == listed
 
 
 @pytest.mark.parametrize("name, value", [("JWT_SECRET", ""), ("JWT_SECRET", "replace_me"), ("ADMIN_PASSWORD_HASH", "replace_me")])

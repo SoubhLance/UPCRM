@@ -10,6 +10,9 @@ Run from any folder:
 
 The run pauses at every draft and waits for approve, reject or edit. Type q to stop:
 the run is saved and can be resumed later, without writing the drafts again.
+
+Only one run is active in total, here and in the API. While a run is open here, the API
+shows it as "working" and cannot answer or cancel it.
 """
 
 import argparse
@@ -22,17 +25,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from langgraph.types import Command  # noqa: E402
 
-from agent.graph import build_graph, sqlite_checkpointer  # noqa: E402
-
-EMPTY_STATE = {
-    "customers": [],
-    "drafts": [],
-    "problems": [],
-    "decisions": [],
-    "results": [],
-    "summary": {},
-}
-RECURSION_LIMIT = 200  # every approve, reject or edit is one more step
+from agent import runs  # noqa: E402
+from agent.graph import EMPTY_STATE, build_graph, run_config, sqlite_checkpointer  # noqa: E402
+from agent.tables import prepare_tables  # noqa: E402
 
 
 def show_rejected(state, problems):
@@ -163,13 +158,20 @@ def main():
     parser.add_argument("--resume", metavar="RUN_ID", help="go on with a paused run")
     args = parser.parse_args()
 
+    prepare_tables()  # the backend may not have started since the last update
     run_id = args.resume or uuid.uuid4().hex[:12]
-    config = {"configurable": {"thread_id": run_id}, "recursion_limit": RECURSION_LIMIT}
-    with sqlite_checkpointer() as checkpointer:
+    try:
+        with runs.open_in_terminal(run_id, resume=bool(args.resume)):
+            work(run_id)
+    except (runs.RunNotFound, runs.RunConflict) as error:
+        sys.exit(str(error))
+
+
+def work(run_id):
+    config = run_config(run_id)
+    with sqlite_checkpointer(runs.CHECKPOINT_FILE) as checkpointer:
         graph = build_graph(checkpointer)
-        if args.resume:
-            if not graph.get_state(config).values:
-                sys.exit(f"No saved run with ID {run_id}")
+        if graph.get_state(config).values:
             print(
                 f"Resuming run {run_id}. The saved drafts are used, the LLM is not called."
             )

@@ -353,7 +353,8 @@ def test_approve_shows_one_draft_at_a_time(shop, llm):
     assert snapshot.interrupts[0].value["customer_id"] == 102
     snapshot = answer(graph, action="reject", reason="  too   short ")
     assert snapshot.next == () and not snapshot.interrupts
-    assert snapshot.values["decisions"][-1] == {"customer_id": 102, "decision": "rejected", "reason": "too short"}
+    assert snapshot.values["decisions"][-1] == {"customer_id": 102, "decision": "rejected", "reason": "too short",
+                                                "decided_by": "terminal"}
     assert [d["decision"] for d in snapshot.values["decisions"]] == ["approved"] * 4 + ["rejected"]
 
 
@@ -383,7 +384,8 @@ def test_draft_with_problems_cannot_be_approved_and_edit_is_checked(shop, llm):
     question = snapshot.interrupts[0].value
     assert question["problems"] == [] and question["body"] == GOOD_BODY
     snapshot = answer(graph, action="approve")
-    assert snapshot.values["decisions"] == [{"customer_id": 106, "decision": "approved", "reason": ""}]
+    assert snapshot.values["decisions"] == [{"customer_id": 106, "decision": "approved", "reason": "",
+                                              "decided_by": "terminal"}]
     assert snapshot.interrupts[0].value["customer_id"] == 105
     assert len(llm.calls) == calls  # editing and approving never call the LLM
 
@@ -531,8 +533,8 @@ def test_crash_after_sending_never_sends_again(shop, llm, mail, monkeypatch):
     graph = build_graph(InMemorySaver())
     real_save = sending._save
 
-    def save_then_crash(run_id, customer, decision, status, reason):
-        real_save(run_id, customer, decision, status, reason)
+    def save_then_crash(run_id, customer, decision, status, reason, **more):
+        real_save(run_id, customer, decision, status, reason, **more)
         if status == "sent" and not getattr(save_then_crash, "done", False):
             save_then_crash.done = True
             raise RuntimeError("crash after the row was updated")
@@ -630,6 +632,12 @@ def test_unknown_from_the_mail_server_is_not_emailed_again(shop, llm, monkeypatc
     "Thank you for your orders recently.", "We loved your recent orders.", "You ordered a lot lately.",
     "Thanks for shopping with us over the past few months.", "In the last few weeks you were busy.",
     "Your favourites are back in stock.", "Our bags are back in store.",
+    # Stage 6
+    "Thank you for your order last month.", "It was nice to see you last week.", "We packed it yesterday.",
+    "Thank you for the order you just placed.", "You ordered a few weeks ago.",
+    "We missed you and loved your orders lately.", "We have missed you since you ordered recently.",
+    "You have missed our emails lately.", "We missed your order recently.", "We have missed your recent orders.",
+    "We have missed you. You shopped a lot lately.",
 ])
 def test_false_time_claims_and_stock_are_rejected(sentence):
     assert problems_with(sentence), sentence
@@ -638,9 +646,54 @@ def test_false_time_claims_and_stock_are_rejected(sentence):
 @pytest.mark.parametrize("sentence", [
     "We have missed you recently.", "We have missed you lately.", "We hope to see you back in the shop.",
     "It would be nice to have you back in our shop.",
+    # Stage 6
+    "We have missed seeing your name come through lately.", "We've really missed you lately.",
+    "We have been missing you recently.", "Lately, we have missed you.", "You have been missed lately.",
 ])
 def test_kind_time_words_pass(sentence):
     assert problems_with(sentence) == []
+
+
+@pytest.mark.parametrize("sentence", [
+    "Order today, only 2 days left.", "Only two days left.", "There are 3 hours left.", "Just a few days to go.",
+    "One day left.", "Only 5 left.", "You have 2 weeks remaining.",
+])
+def test_time_left_is_pressure(sentence):
+    assert any("pressure" in p for p in problems_with(sentence)), sentence
+
+
+@pytest.mark.parametrize("subject, fine", [
+    ("Your order last month", False), ("Only 2 days left", False), ("We have missed you lately", True),
+])
+def test_the_subject_has_the_same_time_rules(subject, fine):
+    assert (check_draft(subject, GOOD["message"], "regular", 281) == []) is fine
+
+
+def test_two_runs_with_the_same_customer_send_one_email(shop, llm, mail):
+    graph = build_graph(InMemorySaver())
+    configs = [{"configurable": {"thread_id": name}, "recursion_limit": 100} for name in ("one", "two")]
+    for config in configs:  # both pick before either sends
+        graph.invoke(EMPTY, config)
+    for config in configs:
+        for action in ({"action": "approve"}, *[{"action": "reject", "reason": "no"}] * 4):
+            graph.invoke(Command(resume=action), config)
+    first, second = (graph.get_state(c).values["results"][0] for c in configs)
+    assert first["customer_id"] == second["customer_id"] == 106 and len(mail.sent) == 1
+    assert first["status"] == "sent"
+    assert (second["status"], second["reason"]) == ("skipped", "already emailed in another run")
+
+
+@pytest.mark.parametrize("status, days_ago, blocked", [
+    ("sent", 29, True), ("unknown", 1, True), ("sending", 1, True), ("sent", 31, False), ("dry_run", 1, False),
+    ("failed", 1, False),
+])
+def test_which_earlier_emails_block_a_new_one(status, days_ago, blocked):
+    sending._save("old", {"customer_id": 1, "buyer_type": "regular"}, "approved", status, "")
+    with sending.SessionLocal() as db:
+        db.query(AgentEmail).update({"time": sending._now() - timedelta(days=days_ago)})
+        db.commit()
+    assert sending.emailed_in_another_run("new", 1) is blocked
+    assert not sending.emailed_in_another_run("old", 1) and not sending.emailed_in_another_run("new", 2)
 
 
 def llm_server(monkeypatch, answers):

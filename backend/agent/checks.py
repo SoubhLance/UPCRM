@@ -49,6 +49,12 @@ PRESSURE = _words(
     r"\b(?!24/7\b)\d{1,4}[/.-]\d{1,2}(?:[/.-]\d{1,4})?\b(?!\s*%)",
     r"\b(?:by|on|before|until) the \d{1,2}(?:st|nd|rd|th)\b",
 )
+_AMOUNT = rf"(?:\d+|one|{NUMBER}|a few|a couple(?: of)?)"
+_TIME_UNIT = r"(?:minutes?|hours?|days?|weeks?)"
+TIME_LEFT = _words(  # "only 2 days left"
+    rf"\b{_AMOUNT} (?:more )?{_TIME_UNIT} (?:(?:is|are) )?(?:left|remain(?:s|ing)?|to go)\b",
+    rf"\b(?:only|just) {_AMOUNT} (?:more )?{_TIME_UNIT}\b(?! ago)", rf"\bonly {_AMOUNT} left\b",
+)
 DAYS_IN_WORDS = _words(rf"\b{NUMBER}(?:[\s-]+(?:and|one|{NUMBER}))*[\s-]+days\b")
 EMAIL = _words(r"\S+@\S+")
 LINK = _words(r"https?:", r"www\.", r"\b[a-z0-9-]+\.[a-z]{2,}\b")
@@ -75,12 +81,26 @@ TIME_TOGETHER = _words(
     r"\b(?:history|relationship|together)\b",
 )
 # They have been quiet for months, so anything about recent orders is false.
-# "We have missed you recently" is about the shop, not their orders, so it is fine.
 FALSE_TIME = _words(
-    r"(?<!missed you )\brecently\b", r"(?<!missed you )\blately\b", r"\brecent\b",
+    r"\b(?:recently|lately)\b", r"\brecent\b",
+    r"\b(?:last|past) (?:week|weekend|month)\b", r"\byesterday\b", r"\bthe other day\b",
+    r"\b(?:days?|weeks?|a month|one month) ago\b",
+    r"\bjust (?:placed|ordered|bought|purchased|received)\b",
     r"\b(?:over|in|during|for) the (?:past|last) (?:few |couple of |several )?(?:days|weeks|months)\b",
     r"\b(?:past|last) (?:few|couple of|several) (?:days|weeks|months)\b",
     r"\bthese (?:past|last) (?:weeks|months)\b",
+)
+# "We have missed seeing your name come through lately" is about the shop missing them, so
+# lately and recently are fine there. The words in between must not start a new thought or
+# talk about an order: "we missed you and loved your orders lately" is still false.
+_MISSING = r"(?:(?<!you )(?<!you have )(?<!you've )(?<!you\u2019ve )\bmiss(?:ed|ing)|\bwe(?: \w+)? miss)\b"
+_NEW_THOUGHT = (
+    r"(?:and|but|or|so|since|because|as|when|while|after|for|that|which|who|thank\w*|order\w*|purchas\w*"
+    r"|buy\w*|bought|placed|parcels?|deliver\w*)\b"
+)
+MISSED_LATELY = _words(
+    rf"{_MISSING}(?: (?!{_NEW_THOUGHT})[\w'\u2019-]+)* (?:lately|recently)\b",
+    r"\b(?:lately|recently),? we(?: have|['\u2019]ve)?(?: been)?(?: really)? miss(?:ed|ing)?\b(?! (?:your|an|the) order)",
 )
 PRODUCTS_OR_STOCK = _words(
     r"\bnew(?:est|ly)?\b", r"\barriv\w*", r"\b(?:re)?stock\w*", r"\bcollections?\b", r"\branges?\b",
@@ -92,6 +112,11 @@ STYLE_WORDS = _words(r"\btruly\b", r"\bincredibl\w*", r"\bjourneys?\b", r"\bcomm
 
 def _found(pattern: re.Pattern, text: str) -> list[str]:
     return [match.group() for match in pattern.finditer(text)]
+
+
+def _false_times(text: str) -> list[str]:
+    """Claims about recent orders. What is only about missing the customer is taken out first."""
+    return _found(FALSE_TIME, MISSED_LATELY.sub(lambda m: re.sub(r"\b(?:lately|recently)\b", "", m.group(), flags=re.I), text))
 
 
 def check_draft(
@@ -124,7 +149,7 @@ def check_draft(
     if not OUR_OFFER.search(clean(body)):
         problems.append(f'the body does not say "{DISCOUNT_PERCENT}% off"')
     # Do not repeat the customer's number of days, because this text goes to the LLM
-    pressure = [p if str(days_quiet) not in p else "a number of days" for p in _found(PRESSURE, text)]
+    pressure = [p if str(days_quiet) not in p else "a number of days" for p in _found(PRESSURE, text) + _found(TIME_LEFT, text)]
     if pressure:
         problems.append(f"deadline, date or pressure: {', '.join(pressure)}")
 
@@ -148,6 +173,9 @@ def check_draft(
         if not low <= len(value.strip()) <= high:
             problems.append(f"the {name} has {len(value.strip())} characters, allowed is {low} to {high}")
 
+    if words := _false_times(clean(subject)):
+        problems.append(f"a false claim about recent orders in the subject: {', '.join(words)}")
+
     # The fixed lines come from the code, once each
     for name, line in (("offer", OFFER_LINE), ("opt-out", OPT_OUT_LINE)):
         if body.count(line) != 1:
@@ -167,12 +195,13 @@ def check_message(message: str) -> list[str]:
         problems.append(f"the message must be {low} or {high} full sentences, found {len(sentences)}")
     if "{" in text or "}" in text:
         problems.append("the message has a placeholder, the code adds the greeting")
+    if words := _false_times(text):
+        problems.append(f"a false claim about recent orders: {', '.join(words)}")
     for pattern, what in (
         (GREETING_OR_SIGN_OFF, "greeting or sign-off in the message, the code adds them"),
         (DISCOUNT_TALK, "the message talks about the discount or how to use it, the code adds the offer line"),
         (ASKS_FOR_REPLY, "the message asks the customer to reply or get in touch"),
         (TIME_TOGETHER, "a claim about time together"),
-        (FALSE_TIME, "a false claim about recent orders"),
         (PRODUCTS_OR_STOCK, "a claim about products, new arrivals or stock"),
         (STYLE_WORDS, "words to avoid"),
     ):

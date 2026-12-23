@@ -3,11 +3,12 @@ import logging
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from agent.tables import prepare_tables
 from config import allowed_origins, docs_enabled
 from database import engine
 from dependencies import get_current_user
 from models import Base
-from routers import analytics, auth, campaigns, chat, customers, orders, receipt
+from routers import analytics, auth, campaigns, chat, customers, orders, receipt, winback
 from services.privacy import HideQueryString
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s [%(name)s] %(message)s")
@@ -15,6 +16,8 @@ logging.getLogger("uvicorn.access").addFilter(HideQueryString())
 
 # Create database tables
 Base.metadata.create_all(bind=engine)
+# create_all does not add new columns to a table that already exists
+prepare_tables()
 
 app = FastAPI(
     title="UPCRM Backend MVP", 
@@ -38,7 +41,7 @@ app.add_middleware(
 app.include_router(auth.router)
 
 # Everything else needs a login. New routers belong in this list.
-for module in (chat, customers, orders, campaigns, receipt, analytics):
+for module in (chat, customers, orders, campaigns, receipt, analytics, winback):
     app.include_router(module.router, dependencies=[Depends(get_current_user)])
 
 @app.get("/")

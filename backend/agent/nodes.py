@@ -26,26 +26,32 @@ def buyer_type(orders: int) -> BuyerType:
     return "occasional" if orders <= 4 else "regular"
 
 
+def load_ranked(leave_out=(), top_n: int | None = None) -> pd.DataFrame:
+    """The customers ranked by the saved churn model, best first."""
+    table = pd.read_csv(RETAIL_TEST, index_col="customer_id")
+    table = table.drop(index=list(leave_out), errors="ignore")
+    model, features = load_model()
+    return rank_customers(table, model, features, top_n=top_n)
+
+
+def as_customer(row) -> PickedCustomer:
+    """One row of load_ranked().itertuples(), without spend and score.
+
+    int() turns numpy numbers into plain Python ones, which are safe to save.
+    """
+    return {
+        "customer_id": int(row.Index),
+        "days_quiet": int(row.recency_days),
+        "orders": int(row.frequency),
+        "buyer_type": buyer_type(int(row.frequency)),
+    }
+
+
 def pick(state: WinBackState) -> dict:
     """Choose the best customers to win back, using the saved churn model."""
-    table = pd.read_csv(RETAIL_TEST, index_col="customer_id")
     # Not again within 30 days of an email that was sent or maybe sent. Dry runs do not count.
-    table = table.drop(index=list(recently_emailed()), errors="ignore")
-    model, features = load_model()
-    ranked = rank_customers(table, model, features, top_n=TOP_N)
-
-    # int() turns numpy numbers into plain Python ones, which are safe to save.
-    # Spend and scores are left out: the later steps do not need them.
-    customers = [
-        {
-            "customer_id": int(row.Index),
-            "days_quiet": int(row.recency_days),
-            "orders": int(row.frequency),
-            "buyer_type": buyer_type(int(row.frequency)),
-        }
-        for row in ranked.itertuples()
-    ]
-    return {"customers": customers}
+    ranked = load_ranked(leave_out=recently_emailed(), top_n=TOP_N)
+    return {"customers": [as_customer(row) for row in ranked.itertuples()]}
 
 
 def draft(state: WinBackState) -> dict:
@@ -102,13 +108,16 @@ def approve(state: WinBackState) -> dict:
     })
 
     action = answer.get("action")
+    decided_by = answer.get("decided_by", "terminal")  # the API adds the admin ID
     if action == "approve" and not problems:
-        decision = {"customer_id": d["customer_id"], "decision": "approved", "reason": ""}
+        decision = {"customer_id": d["customer_id"], "decision": "approved", "reason": "",
+                    "decided_by": decided_by}
         return {"decisions": [*state["decisions"], decision]}
     if action == "reject":
         reason = " ".join(str(answer.get("reason", "")).split())[:REASON_LENGTH]
         if reason:
-            decision = {"customer_id": d["customer_id"], "decision": "rejected", "reason": reason}
+            decision = {"customer_id": d["customer_id"], "decision": "rejected", "reason": reason,
+                        "decided_by": decided_by}
             return {"decisions": [*state["decisions"], decision]}
     if action == "edit":
         # An edited draft goes through the same check. The code still builds the body.

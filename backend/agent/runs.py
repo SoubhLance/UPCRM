@@ -1,0 +1,351 @@
+"""Win-back runs: start, list, show, answer, continue and cancel.
+
+The graph and its checkpointer do the work. This file only decides when the graph may
+run, runs it in a background thread for the API, and turns the saved state into plain
+dictionaries. The terminal version, run_agent.py, uses the same rules.
+
+Two things keep it to one run at a time, in the API and the terminal together:
+- agent_runs.active is unique, so the database refuses a second active run.
+- Whoever works on a run holds the work lock, see _try_lock.
+"""
+import hashlib
+import logging
+import sqlite3
+import threading
+import uuid
+from contextlib import contextmanager
+
+from langgraph.types import Command
+from sqlalchemy.exc import IntegrityError
+
+from agent.graph import CHECKPOINT_FILE, EMPTY_STATE, build_graph, run_config, sqlite_checkpointer
+from agent.sending import _now, close_log, saved_results
+from database import SessionLocal
+from models import AgentRun
+
+logger = logging.getLogger(__name__)
+
+ANSWER_WAIT = 2.0  # seconds. Most answers are done by then, the last one may still be sending
+LOCK_WAIT = 1.0  # seconds. Enough for another quick request to finish
+BUSY = "The run is working, or it is open in the terminal"
+
+_threads: set[threading.Thread] = set()
+
+
+class RunNotFound(Exception):
+    pass
+
+
+class RunConflict(Exception):
+    """Not possible in the state the run is in now."""
+
+
+class BadAnswer(Exception):
+    """The answer is for the right draft, but it is not allowed."""
+
+
+def admin_id(email: str) -> str:
+    """A short ID for an admin, always the same for the same address. Addresses are never saved."""
+    return "admin-" + hashlib.sha256(email.strip().lower().encode()).hexdigest()[:8]
+
+
+# --- The work lock ---
+
+def _lock_file(wait: float) -> sqlite3.Connection:
+    """An empty SQLite file next to the saved runs, used only for its lock.
+
+    The lock works between processes, and the system frees it if the process dies.
+    """
+    path = CHECKPOINT_FILE.with_suffix(".lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return sqlite3.connect(path, timeout=wait, isolation_level=None, check_same_thread=False)
+
+
+def _try_lock() -> sqlite3.Connection | None:
+    """Take the work lock, or return None if someone else has it. close() gives it back."""
+    lock = _lock_file(LOCK_WAIT)
+    try:
+        lock.execute("BEGIN EXCLUSIVE")
+    except sqlite3.OperationalError:
+        lock.close()
+        return None
+    return lock
+
+
+def _is_locked() -> bool:
+    probe = _lock_file(0)
+    try:
+        probe.execute("SELECT count(*) FROM sqlite_master").fetchone()
+        return False
+    except sqlite3.OperationalError:
+        return True
+    finally:
+        probe.close()
+
+
+# --- Status ---
+
+def _find(run_id: str) -> AgentRun | None:
+    with SessionLocal() as db:
+        return db.get(AgentRun, run_id)
+
+
+def _row(run_id: str) -> AgentRun:
+    row = _find(run_id)
+    if row is None:
+        raise RunNotFound(f"No run with ID {run_id}")
+    return row
+
+
+def _snapshot(run_id: str):
+    with sqlite_checkpointer(CHECKPOINT_FILE) as saver:
+        return build_graph(saver).get_state(run_config(run_id))
+
+
+def _look(run_id: str, have_lock: bool = False):
+    """Return (status, snapshot). The status is working, waiting, stopped, finished or cancelled.
+
+    stopped: steps are left, but nothing is running them, for example after a restart.
+    """
+    row = _find(run_id)
+    # Before the snapshot, so the result of work that ends just now is not missed
+    working = not have_lock and row is not None and row.active is not None and _is_locked()
+    snapshot = _snapshot(run_id)
+    if row is not None and row.cancelled_by:
+        return "cancelled", snapshot
+    if working:
+        return "working", snapshot
+    if snapshot.interrupts:
+        return "waiting", snapshot
+    if snapshot.next or not snapshot.values:
+        return "stopped", snapshot
+    return "finished", snapshot
+
+
+# --- One active run ---
+
+def _release(run_id: str, cancelled_by: str | None = None) -> None:
+    """The run is over, so another one may start."""
+    with SessionLocal() as db:
+        db.query(AgentRun).filter_by(run_id=run_id).update({"active": None, "cancelled_by": cancelled_by})
+        db.commit()
+
+
+def _release_if_finished(run_id: str) -> None:
+    """Call it only while holding the lock."""
+    if _look(run_id, have_lock=True)[0] == "finished":
+        _release(run_id)
+
+
+def _active_run() -> str | None:
+    with SessionLocal() as db:
+        return db.query(AgentRun.run_id).filter_by(active=1).scalar()
+
+
+def _another_is_active() -> RunConflict:
+    other = _active_run()
+    return RunConflict(f"Run {other} is still active. Finish or cancel it first." if other
+                       else "Another run is still working. Try again soon.")
+
+
+def _make_active(run_id: str, started_by: str) -> None:
+    """Save the run as the active one. Call it only while holding the lock."""
+    other = _active_run()
+    if other:  # a crash may have come between its last step and _release
+        _release_if_finished(other)
+    with SessionLocal() as db:
+        db.add(AgentRun(run_id=run_id, started_by=started_by, started_at=_now(), active=1))
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise _another_is_active() from None
+
+
+# --- Background work for the API ---
+
+def _work(run_id: str, run_input, lock: sqlite3.Connection) -> None:
+    """In a thread: run the graph until it asks about a draft or ends."""
+    try:
+        with sqlite_checkpointer(CHECKPOINT_FILE) as saver:
+            build_graph(saver).invoke(run_input, run_config(run_id))
+        _release_if_finished(run_id)
+    except Exception as error:  # the message could have details, so only the type is logged
+        logger.error("Win-back run %s stopped: %s", run_id, type(error).__name__)
+    finally:
+        _threads.discard(threading.current_thread())
+        lock.close()
+
+
+def _launch(run_id: str, run_input, lock: sqlite3.Connection) -> threading.Thread:
+    """Start the work. From here on the thread owns the lock and gives it back."""
+    # Not a daemon: a normal shutdown waits, so an email is not cut off halfway
+    thread = threading.Thread(target=_work, args=(run_id, run_input, lock), name=f"winback-{run_id}")
+    _threads.add(thread)
+    try:
+        thread.start()
+    except RuntimeError:
+        _threads.discard(thread)
+        raise
+    return thread
+
+
+def start_run(started_by: str) -> dict:
+    run_id = uuid.uuid4().hex[:12]
+    lock = _try_lock()
+    if lock is None:
+        raise _another_is_active()
+    try:
+        _make_active(run_id, started_by)
+        _launch(run_id, EMPTY_STATE, lock)
+    except BaseException:
+        lock.close()
+        raise
+    return get_run(run_id)
+
+
+def continue_run(run_id: str) -> dict:
+    """Go on with a run that stopped between steps. Drafts and sent emails are not repeated."""
+    _row(run_id)
+    lock = _try_lock()
+    if lock is None:
+        raise RunConflict(BUSY)
+    try:
+        status, snapshot = _look(run_id, have_lock=True)
+        if status != "stopped":
+            raise RunConflict(f"Only a stopped run can be continued, this one is {status}")
+        # None means: go on from the last saved step
+        _launch(run_id, None if snapshot.values else EMPTY_STATE, lock)
+    except BaseException:
+        lock.close()
+        raise
+    return get_run(run_id)
+
+
+def answer_draft(run_id: str, customer_id: int, reply: dict, decided_by: str) -> dict:
+    """Answer the current draft. customer_id must be the one the run is asking about."""
+    _row(run_id)
+    lock = _try_lock()  # a second click waits here, then finds the first one's work
+    if lock is None:
+        raise RunConflict(BUSY)
+    try:
+        status, snapshot = _look(run_id, have_lock=True)
+        if status == "cancelled":
+            raise RunConflict("The run was cancelled")
+        if customer_id in {d["customer_id"] for d in snapshot.values.get("decisions", [])}:
+            raise RunConflict(f"The draft for customer {customer_id} was already answered")
+        if status != "waiting":
+            raise RunConflict(f"The run is not waiting for an answer, it is {status}")
+        question = snapshot.interrupts[0].value
+        if question["customer_id"] != customer_id:
+            raise RunConflict(f"The current draft is for customer {question['customer_id']}, not {customer_id}")
+        if reply["action"] == "approve" and question["problems"]:
+            raise BadAnswer("This draft has problems and cannot be approved. Edit or reject it.")
+        thread = _launch(run_id, Command(resume={**reply, "decided_by": decided_by}), lock)
+    except BaseException:
+        lock.close()
+        raise
+    thread.join(ANSWER_WAIT)
+    return get_run(run_id)
+
+
+def cancel_run(run_id: str, cancelled_by: str) -> dict:
+    """End a waiting or stopped run for good. Nothing more is sent, and the log is kept."""
+    _row(run_id)
+    lock = _try_lock()
+    if lock is None:
+        raise RunConflict(BUSY)
+    try:
+        status, snapshot = _look(run_id, have_lock=True)
+        if status not in ("waiting", "stopped"):
+            raise RunConflict(f"Only a waiting or stopped run can be cancelled, this one is {status}")
+        close_log(run_id, snapshot.values)
+        _release(run_id, cancelled_by)
+    finally:
+        lock.close()
+    return get_run(run_id)
+
+
+# --- The terminal ---
+
+@contextmanager
+def open_in_terminal(run_id: str, resume: bool):
+    """For run_agent.py. The terminal has the lock until it quits, so nobody else can answer meanwhile."""
+    lock = _try_lock()
+    if lock is None:
+        raise RunConflict(BUSY) if resume and _active_run() == run_id else _another_is_active()
+    try:
+        if resume:
+            row = _find(run_id)
+            status, snapshot = _look(run_id, have_lock=True)
+            if row is None and not snapshot.values:
+                raise RunNotFound(f"No saved run with ID {run_id}")
+            if status == "cancelled":
+                raise RunConflict(f"Run {run_id} was cancelled and cannot be continued")
+            if row is None and status != "finished":  # saved before the terminal used agent_runs
+                _make_active(run_id, "terminal")
+        else:
+            _make_active(run_id, "terminal")
+        try:
+            yield
+        finally:
+            _release_if_finished(run_id)
+    finally:
+        lock.close()
+
+
+# --- What the API shows ---
+
+def _basics(row: AgentRun, status: str, values: dict) -> dict:
+    return {
+        "run_id": row.run_id,
+        "status": status,
+        "started_at": row.started_at,
+        "started_by": row.started_by,
+        "cancelled_by": row.cancelled_by,
+        "draft_count": len(values.get("drafts", [])),
+        "decided_count": len(values.get("decisions", [])),
+        "summary": values.get("summary") or None,
+    }
+
+
+def list_runs(limit: int) -> list[dict]:
+    """The newest runs first, without their drafts."""
+    with SessionLocal() as db:
+        rows = db.query(AgentRun).order_by(AgentRun.started_at.desc(), AgentRun.run_id).limit(limit).all()
+    runs = []
+    for row in rows:
+        status, snapshot = _look(row.run_id)
+        runs.append(_basics(row, status, snapshot.values))
+    return runs
+
+
+def get_run(run_id: str) -> dict:
+    """One run with its drafts, and what was decided and sent for each."""
+    status, snapshot = _look(run_id)
+    row = _row(run_id)
+    values = snapshot.values
+
+    def by_customer(items: list) -> dict:
+        return {item["customer_id"]: item for item in items}
+
+    customers, problems = by_customer(values.get("customers", [])), by_customer(values.get("problems", []))
+    decisions = by_customer(values.get("decisions", []))
+    # A cancelled run never finished its own list of results, the log has all of them
+    results = by_customer(saved_results(run_id) if status == "cancelled" else values.get("results", []))
+    drafts = []
+    for d in values.get("drafts", []):
+        number = d["customer_id"]
+        decision, result = decisions.get(number, {}), results.get(number, {})
+        drafts.append({
+            **customers[number],
+            "subject": d["subject"], "message": d["message"], "body": d["body"], "source": d["source"],
+            "problems": problems.get(number, {}).get("problems", []),
+            "decision": decision.get("decision"),
+            "reject_reason": decision.get("reason") or None,
+            "decided_by": decision.get("decided_by"),
+            "email_status": result.get("status"),
+            "email_reason": result.get("reason") or None,
+        })
+    current = snapshot.interrupts[0].value["customer_id"] if status == "waiting" else None
+    return {**_basics(row, status, values), "current_customer_id": current, "drafts": drafts}
