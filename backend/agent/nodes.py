@@ -1,11 +1,18 @@
 """The nodes. A node is a function: it gets the state and returns only the fields it changed."""
+import logging
+from collections import Counter
+
 import pandas as pd
+from langchain_core.runnables import RunnableConfig
 from langgraph.types import interrupt
 
 from agent.checks import check_draft
 from agent.drafting import make_email, write_emails
+from agent.sending import deliver, recently_emailed
 from agent.state import BuyerType, Draft, PickedCustomer, WinBackState
 from ml.rank_customers import PROCESSED, load_model, rank_customers
+
+logger = logging.getLogger(__name__)
 
 RETAIL_TEST = PROCESSED / "retail_test.csv"
 TOP_N = 5
@@ -22,6 +29,8 @@ def buyer_type(orders: int) -> BuyerType:
 def pick(state: WinBackState) -> dict:
     """Choose the best customers to win back, using the saved churn model."""
     table = pd.read_csv(RETAIL_TEST, index_col="customer_id")
+    # Not again within 30 days of an email that was sent or maybe sent. Dry runs do not count.
+    table = table.drop(index=list(recently_emailed()), errors="ignore")
     model, features = load_model()
     ranked = rank_customers(table, model, features, top_n=TOP_N)
 
@@ -115,6 +124,48 @@ def approve(state: WinBackState) -> dict:
     return {}
 
 
-def all_decided(state: WinBackState) -> bool:
-    """Not a node: after approve, stop when every draft has a decision, else ask about the next one."""
-    return len(state["decisions"]) == len(state["drafts"])
+def next_step(state: WinBackState) -> str:
+    """Not a node: after check, approve and send, choose what is next.
+
+    approve while a draft has no decision, then send while a decision has no result, then log.
+    With no customers at all it goes straight to log.
+    """
+    if len(state["decisions"]) < len(state["drafts"]):
+        return "approve"
+    if len(state["results"]) < len(state["decisions"]):
+        return "send"
+    return "log"
+
+
+def after_check(state: WinBackState) -> str:
+    return "draft" if needs_redraft(state) else next_step(state)
+
+
+def send(state: WinBackState, config: RunnableConfig) -> dict:
+    """Send one email, or record why not. One per step, so every result is saved before the next."""
+    run_id = config["configurable"]["thread_id"]
+    done = {r["customer_id"] for r in state["results"]}
+    decision = next(d for d in state["decisions"] if d["customer_id"] not in done)
+    number = decision["customer_id"]
+    customer = next(c for c in state["customers"] if c["customer_id"] == number)
+    d = next(d for d in state["drafts"] if d["customer_id"] == number)
+    problems = next((p["problems"] for p in state["problems"] if p["customer_id"] == number), [])
+    # The place among the approved customers picks the test address, the same on every resume
+    approved = [x["customer_id"] for x in state["decisions"] if x["decision"] == "approved"]
+    slot = approved.index(number) if number in approved else -1
+    result = deliver(run_id, decision, customer, d, problems, slot)
+    return {"results": [*state["results"], result]}
+
+
+
+
+SUMMARY_KEYS = ("approved", "rejected", "sent", "dry_run", "refused", "failed", "skipped", "unknown")
+
+
+def log(state: WinBackState) -> dict:
+    """Count what happened. Only numbers, no customer details."""
+    counts = Counter(d["decision"] for d in state["decisions"])
+    counts.update(r["status"] for r in state["results"] if r["status"] != "rejected")
+    summary = {key: counts.get(key, 0) for key in SUMMARY_KEYS}
+    logger.info("Win-back run summary: %s", summary)
+    return {"summary": summary}

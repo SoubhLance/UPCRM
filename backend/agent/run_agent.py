@@ -1,6 +1,9 @@
 """
 Run the win-back agent in the terminal.
 
+Approved emails go only to the TEST_EMAILS addresses, through send_email(),
+which sends nothing while DRY_RUN is on.
+
 Run from any folder:
     python backend/agent/run_agent.py                   a new run, prints its run ID
     python backend/agent/run_agent.py --resume RUN_ID   go on with a paused run
@@ -27,6 +30,7 @@ EMPTY_STATE = {
     "problems": [],
     "decisions": [],
     "results": [],
+    "summary": {},
 }
 RECURSION_LIMIT = 200  # every approve, reject or edit is one more step
 
@@ -63,6 +67,12 @@ def run_until_pause(graph, run_input, config):
             )
             if node == "check" and state:
                 show_rejected(state, changes["problems"])
+            if node == "send":
+                r = changes["results"][-1]  # only the customer number, never the address
+                print(f"  customer {r['customer_id']}: {r['status']}"
+                      + (f" ({r['reason']})" if r["reason"] else ""))
+                if r["status"] == "unknown":
+                    print("  CHECK the test mailbox: this email may or may not have gone out.")
 
 
 def show_question(q, number, total):
@@ -115,6 +125,38 @@ def show_decisions(values):
         )
 
 
+def show_summary(values):
+    print("\n=== Summary ===")
+    for key, count in values.get("summary", {}).items():
+        print(f"{key}: {count}")
+
+
+def drive(graph, config, answer_fn):
+    """Go on until the run is finished, or answer_fn returns None to pause.
+
+    A run that stopped between steps (a crash) has steps left but no question:
+    those steps are run, not reported as finished.
+    Returns True when the run is finished.
+    """
+    while True:
+        snapshot = graph.get_state(config)
+        if snapshot.interrupts:
+            question = snapshot.interrupts[0].value
+            number = len(snapshot.values["decisions"]) + 1
+            show_question(question, number, len(snapshot.values["drafts"]))
+            answer = answer_fn(question)
+            if answer is None:
+                return False
+            run_until_pause(graph, Command(resume=answer), config)
+        elif snapshot.next:
+            print(f"Steps left: {', '.join(snapshot.next)}. Going on.")
+            run_until_pause(graph, None, config)
+        else:
+            show_decisions(snapshot.values)
+            show_summary(snapshot.values)
+            return True
+
+
 def main():
     sys.stdout.reconfigure(errors="replace")  # an emoji must not crash an old terminal
     parser = argparse.ArgumentParser(description="Win-back agent")
@@ -135,22 +177,10 @@ def main():
             print(f"Run ID: {run_id}")
             run_until_pause(graph, EMPTY_STATE, config)
 
-        while True:
-            snapshot = graph.get_state(config)
-            if not snapshot.interrupts:
-                show_decisions(snapshot.values)
-                print(f"\nRun {run_id} is finished.")
-                return
-            question = snapshot.interrupts[0].value
-            number = len(snapshot.values["decisions"]) + 1
-            show_question(question, number, len(snapshot.values["drafts"]))
-            answer = ask(question)
-            if answer is None:
-                print(
-                    f"\nPaused. Resume with:  python backend/agent/run_agent.py --resume {run_id}"
-                )
-                return
-            run_until_pause(graph, Command(resume=answer), config)
+        if drive(graph, config, ask):
+            print(f"\nRun {run_id} is finished.")
+        else:
+            print(f"\nPaused. Resume with:  python backend/agent/run_agent.py --resume {run_id}")
 
 
 if __name__ == "__main__":

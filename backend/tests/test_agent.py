@@ -3,6 +3,8 @@ import asyncio
 import importlib
 import json
 import re
+from datetime import timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -416,3 +418,180 @@ def test_saved_file_has_no_email_address_or_name(shop, llm, tmp_path):
     data = path.read_bytes()
     assert b"{{first_name}}" in data  # the drafts are in the file, so the search below means something
     assert not re.search(rb"[\w.+-]+@[\w-]+\.[\w.]+", data)
+
+
+# --- Stage 4: send and log ---
+
+from agent import run_agent, sending  # noqa: E402
+from database import engine  # noqa: E402
+from models import AgentEmail  # noqa: E402
+
+FIRST, SECOND = "first-agent@example.test", "second-agent@example.test"
+
+
+@pytest.fixture
+def mail(monkeypatch):
+    """A fake send_email. The .env order is kept: SECOND is first, the repeat is dropped."""
+    monkeypatch.setenv("TEST_EMAILS", f"Second-Agent@example.test, {FIRST}, {SECOND}")
+    fake = SimpleNamespace(sent=[], crash=False)
+
+    def send_email(receiver, subject, body, *, with_reason=False):
+        fake.sent.append({"to": receiver, "subject": subject, "body": body})
+        if fake.crash:
+            fake.crash = False
+            raise RuntimeError("the run stops while sending")
+        return ("sent", "")
+
+    monkeypatch.setattr(sending, "send_email", send_email)
+    return fake
+
+
+def decide(graph, *actions):
+    """Answer the drafts in order: "a" approves, "r" rejects."""
+    run(graph)
+    for action in actions:
+        reply = {"action": "approve"} if action == "a" else {"action": "reject", "reason": "no"}
+        graph.invoke(Command(resume=reply), CONFIG)
+    return graph.get_state(CONFIG).values
+
+
+def rows():
+    with sending.SessionLocal() as db:
+        return {r.customer_id: (r.decision, r.status, r.reason) for r in db.query(AgentEmail)}
+
+
+def test_send_only_approved_and_log_a_summary(shop, llm, mail):
+    values = decide(build_graph(InMemorySaver()), "a", "r", "a", "a", "r")
+    assert [m["to"] for m in mail.sent] == [SECOND, FIRST]  # 104 has no address left
+    for m, name in zip(mail.sent, sending.FIRST_NAMES):
+        assert m["subject"].startswith("[TEST] ") and "{{" not in m["subject"] + m["body"]
+        assert m["body"].startswith(f"Hi {name},")
+    assert [(r["customer_id"], r["status"]) for r in values["results"]] == [
+        (106, "sent"), (105, "rejected"), (104, "sent"), (103, "skipped"), (102, "rejected")]
+    assert values["summary"] == {"approved": 3, "rejected": 2, "sent": 2, "dry_run": 0, "refused": 0,
+                                 "failed": 0, "skipped": 1, "unknown": 0}
+    assert rows()[105] == ("rejected", "rejected", "rejected by the reviewer")
+    assert rows()[103] == ("approved", "skipped", "no test address left")
+    assert not any(m["to"] in str(values) or "Avery" in str(values) for m in mail.sent)
+
+
+def test_draft_with_problems_is_checked_again_before_sending(shop, llm, mail, monkeypatch):
+    graph = build_graph(InMemorySaver())
+    run(graph)
+    # The approved draft changes before it is sent: the check right before sending catches it
+    monkeypatch.setattr(sending, "check_draft", lambda *args, **kwargs: ["a problem"])
+    values = decide(graph, "a", "a", "a", "a", "a")
+    assert mail.sent == [] and {r["status"] for r in values["results"]} == {"skipped"}
+
+
+def crash_once(monkeypatch, module, name):
+    real = getattr(module, name)
+    state = {"done": False}
+
+    def wrapper(*args, **kwargs):
+        if not state["done"]:
+            state["done"] = True
+            raise RuntimeError("crash")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(module, name, wrapper)
+
+
+def resume_after_crash(graph):
+    assert graph.get_state(CONFIG).next == ("send",)  # stopped between steps, not finished
+    assert run_agent.drive(graph, CONFIG, answer_fn=lambda q: pytest.fail("no question expected"))
+    return graph.get_state(CONFIG).values
+
+
+def test_crash_before_sending_sends_once(shop, llm, mail, monkeypatch):
+    graph = build_graph(InMemorySaver())
+    crash_once(monkeypatch, sending, "test_addresses")
+    with pytest.raises(RuntimeError):
+        decide(graph, "a", "a", "r", "r", "r")
+    assert mail.sent == [] and 106 not in rows()
+    values = resume_after_crash(graph)
+    assert [m["to"] for m in mail.sent] == [SECOND, FIRST]
+    assert values["summary"]["sent"] == 2
+
+
+def test_crash_while_sending_never_sends_again(shop, llm, mail):
+    graph = build_graph(InMemorySaver())
+    mail.crash = True
+    with pytest.raises(RuntimeError):
+        decide(graph, "a", "a", "r", "r", "r")
+    assert rows()[106][1] == "sending"
+    values = resume_after_crash(graph)
+    assert [m["to"] for m in mail.sent] == [SECOND, FIRST]  # 106 only once
+    assert values["results"][0]["status"] == "unknown" and rows()[106][1] == "unknown"
+    assert values["summary"]["unknown"] == 1 and values["summary"]["sent"] == 1
+
+
+def test_crash_after_sending_never_sends_again(shop, llm, mail, monkeypatch):
+    graph = build_graph(InMemorySaver())
+    real_save = sending._save
+
+    def save_then_crash(run_id, customer, decision, status, reason):
+        real_save(run_id, customer, decision, status, reason)
+        if status == "sent" and not getattr(save_then_crash, "done", False):
+            save_then_crash.done = True
+            raise RuntimeError("crash after the row was updated")
+
+    monkeypatch.setattr(sending, "_save", save_then_crash)
+    with pytest.raises(RuntimeError):
+        decide(graph, "a", "r", "r", "r", "r")
+    values = resume_after_crash(graph)
+    assert len(mail.sent) == 1 and values["results"][0]["status"] == "sent"
+
+
+def test_dry_run_sends_nothing(shop, llm, smtp, monkeypatch):
+    monkeypatch.setenv("TEST_EMAILS", FIRST)  # DRY_RUN is true in conftest.py
+    values = decide(build_graph(InMemorySaver()), "a", "r", "r", "r", "r")
+    assert smtp == [] and values["results"][0] == {"customer_id": 106, "status": "dry_run",
+                                                   "reason": "DRY_RUN is on"}
+    assert sending.recently_emailed() == set()  # dry runs do not count for pick
+
+
+def test_address_outside_test_emails_is_refused(shop, llm, smtp, monkeypatch):
+    monkeypatch.setenv("DRY_RUN", "false")
+    monkeypatch.setenv("TEST_EMAILS", FIRST)
+    monkeypatch.setenv("SMTP_EMAIL", "sender@example.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "fake")
+    monkeypatch.setattr(sending, "test_addresses", lambda: ["outsider@mail.test"])
+    values = decide(build_graph(InMemorySaver()), "a", "r", "r", "r", "r")
+    assert smtp == [] and values["results"][0]["status"] == "refused"
+    assert values["results"][0]["reason"] == "the address is not in TEST_EMAILS"
+
+
+def test_pick_skips_customers_emailed_in_the_last_30_days(shop, llm, mail):
+    def save(run_id, number, status, days_ago):
+        sending._save(run_id, {"customer_id": number, "buyer_type": "regular"}, "approved", status, "")
+        with sending.SessionLocal() as db:
+            db.query(AgentEmail).filter_by(run_id=run_id).update(
+                {"time": sending._now() - timedelta(days=days_ago)})
+            db.commit()
+
+    save("old", 106, "sent", 1)
+    save("maybe", 105, "unknown", 29)
+    save("dry", 104, "dry_run", 1)
+    save("long ago", 103, "sent", 31)
+    customers = nodes.pick(EMPTY)["customers"]
+    assert [c["customer_id"] for c in customers] == [104, 103, 102, 101]
+
+
+def test_no_address_or_name_in_either_database(shop, llm, mail, tmp_path, capsys):
+    path = tmp_path / "runs.sqlite"
+    with sqlite_checkpointer(path) as saver:
+        graph = build_graph(saver)
+        run(graph)
+        answers = iter([{"action": "approve"}] * 5)
+        assert run_agent.drive(graph, CONFIG, answer_fn=lambda q: next(answers))
+    assert len(mail.sent) == 2
+    engine.dispose()
+    files = {"checkpoints": path.read_bytes(), "app database": Path(engine.url.database).read_bytes()}
+    files["terminal"] = capsys.readouterr().out.encode()
+    for where, data in files.items():
+        for secret in (FIRST.encode(), SECOND.encode()):
+            assert secret not in data.lower(), where
+        for name in (b"Avery", b"Rowan"):
+            assert name not in data, where
+    assert b"agent_emails" in files["app database"]  # the table is there, so the search means something

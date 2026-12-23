@@ -35,9 +35,17 @@ class Decision(TypedDict):
     reason: str  # why it was rejected, empty when approved
 
 
+class SendResult(TypedDict):
+    customer_id: int
+    # sent, dry_run, refused, failed, skipped or unknown. A rejected draft is "rejected".
+    status: str
+    reason: str  # short, never an address or a name
+
+
 class WinBackState(TypedDict):
     customers: list[PickedCustomer]  # filled by pick
     drafts: list[Draft]  # filled by draft
     problems: list[Problem]  # filled by check, only for drafts that failed
     decisions: list[Decision]  # filled by approve, one per draft
-    results: list[dict]  # filled by send (stage 4)
+    results: list[SendResult]  # filled by send, one per decision
+    summary: dict[str, int]  # filled by log

@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Float, DateTime, ForeignKey, Text, Boolean
+from sqlalchemy import Column, Integer, String, Float, DateTime, ForeignKey, Text, Boolean, UniqueConstraint
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from database import Base
@@ -98,3 +98,25 @@ class AuditLog(Base):
     customer_id = Column(Integer, index=True, nullable=False)
     field = Column(String(20), nullable=False)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
+
+
+class AgentEmail(Base):
+    """One row per customer per win-back agent run. Never an address or a name.
+
+    customer_id is the shop's customer number from the churn data, which is not in
+    the customers table, so there is no foreign key.
+    The row is saved with status "sending" before the email goes out, so a crash
+    can never lead to a second email.
+    """
+    __tablename__ = "agent_emails"
+    __table_args__ = (UniqueConstraint("run_id", "customer_id", name="uq_agent_emails_run_customer"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    run_id = Column(String(64), nullable=False, index=True)
+    customer_id = Column(Integer, nullable=False, index=True)
+    buyer_type = Column(String(20), nullable=False)
+    decision = Column(String(20), nullable=False)  # approved or rejected
+    # sending, sent, dry_run, refused, failed, skipped, unknown or rejected
+    status = Column(String(20), nullable=False)
+    reason = Column(String(200), nullable=False, default="")
+    time = Column(DateTime, nullable=False)  # UTC, when the status last changed

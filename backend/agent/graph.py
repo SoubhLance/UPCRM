@@ -1,6 +1,6 @@
 """The graph: which nodes exist and in what order they run.
 
-Plan: pick -> draft -> check -> approve -> send -> log   (send and log are stage 4)
+Plan: pick -> draft -> check -> approve -> send -> log
 """
 import sqlite3
 from contextlib import closing, contextmanager
@@ -9,7 +9,7 @@ from pathlib import Path
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 
-from agent.nodes import all_decided, approve, check, draft, needs_redraft, pick
+from agent.nodes import after_check, approve, check, draft, log, next_step, pick, send
 from agent.state import WinBackState
 
 # The saved runs. backend/db/ is in .gitignore. The state has no names or email addresses.
@@ -23,13 +23,19 @@ def build_graph(checkpointer=None):
     builder.add_node("draft", draft)
     builder.add_node("check", check)
     builder.add_node("approve", approve)
+    builder.add_node("send", send)
+    builder.add_node("log", log)
     builder.add_edge(START, "pick")
     builder.add_edge("pick", "draft")
     builder.add_edge("draft", "check")
-    # A conditional edge: go back to draft once if a draft failed, else ask a person
-    builder.add_conditional_edges("check", needs_redraft, {True: "draft", False: "approve"})
-    # approve asks about one draft each time, so it runs again until all are decided
-    builder.add_conditional_edges("approve", all_decided, {True: END, False: "approve"})
+    # A conditional edge: go back to draft once if a draft failed, else go on
+    steps = ["approve", "send", "log"]
+    builder.add_conditional_edges("check", after_check, ["draft", *steps])
+    # approve asks about one draft each time and send handles one decision each time,
+    # so each runs again until its work is done
+    builder.add_conditional_edges("approve", next_step, steps)
+    builder.add_conditional_edges("send", next_step, steps)
+    builder.add_edge("log", END)
     return builder.compile(checkpointer=checkpointer)
 
 
