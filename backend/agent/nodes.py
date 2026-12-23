@@ -1,11 +1,20 @@
 """The nodes. A node is a function: it gets the state and returns only the fields it changed."""
 import pandas as pd
 
-from agent.state import WinBackState
+from agent.checks import check_draft
+from agent.drafting import write_emails
+from agent.state import BuyerType, WinBackState
 from ml.rank_customers import PROCESSED, load_model, rank_customers
 
 RETAIL_TEST = PROCESSED / "retail_test.csv"
 TOP_N = 5
+MAX_ATTEMPTS = 2  # the first draft and one redraft
+
+
+def buyer_type(orders: int) -> BuyerType:
+    if orders == 1:
+        return "one_time"
+    return "occasional" if orders <= 4 else "regular"
 
 
 def pick(state: WinBackState) -> dict:
@@ -21,8 +30,39 @@ def pick(state: WinBackState) -> dict:
             "customer_id": int(row.Index),
             "days_quiet": int(row.recency_days),
             "orders": int(row.frequency),
-            "buyer_type": "one_time" if row.frequency == 1 else "regular",
+            "buyer_type": buyer_type(int(row.frequency)),
         }
         for row in ranked.itertuples()
     ]
     return {"customers": customers}
+
+
+def draft(state: WinBackState) -> dict:
+    """Write an email for everyone. The second time, only for the drafts that failed the check."""
+    drafts = {d["customer_id"]: d for d in state["drafts"]}
+    failed = {p["customer_id"] for p in state["problems"]}
+    todo = [c for c in state["customers"] if c["customer_id"] not in drafts or c["customer_id"] in failed]
+
+    for customer, email in zip(todo, write_emails(todo)):
+        number = customer["customer_id"]
+        attempts = drafts[number]["attempts"] + 1 if number in drafts else 1
+        drafts[number] = {"customer_id": number, **email, "attempts": attempts}
+    # What we return replaces the old list, so the good drafts must be in it too
+    return {"drafts": list(drafts.values())}
+
+
+def check(state: WinBackState) -> dict:
+    """Test every draft against the rules. No LLM here."""
+    types = {c["customer_id"]: c["buyer_type"] for c in state["customers"]}
+    problems = []
+    for d in state["drafts"]:
+        found = check_draft(d["subject"], d["body"], types[d["customer_id"]])
+        if found:
+            problems.append({"customer_id": d["customer_id"], "problems": found})
+    return {"problems": problems}
+
+
+def needs_redraft(state: WinBackState) -> bool:
+    """Not a node: the graph asks this after check, to choose where to go next."""
+    failed = {p["customer_id"] for p in state["problems"]}
+    return any(d["customer_id"] in failed and d["attempts"] < MAX_ATTEMPTS for d in state["drafts"])
