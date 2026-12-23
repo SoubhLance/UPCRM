@@ -61,6 +61,7 @@ class WithDryRun(BaseModel):
 class AtRiskCustomer(BaseModel):
     customer_id: int
     risk: Risk  # compared with the other customers, not a probability
+    group: Group  # decides the offer
     days_quiet: int
     orders: int
     buyer_type: BuyerType

@@ -69,8 +69,8 @@ def big_shop(tmp_path, monkeypatch):
 # --- Groups ---
 
 @pytest.mark.parametrize("risk, days, group", [
-    ("high", 181, "critical"), ("high", 180, "high"), ("high", 0, "high"), ("medium", 300, "other"),
-    ("low", 300, "other"),
+    ("high", 181, "critical"), ("high", 180, "high"), ("high", 64, "high"), ("high", 0, "high"),
+    ("medium", 291, "high"), ("low", 181, "high"), ("medium", 180, "other"), ("medium", 100, "other"), ("low", 5, "other"),
 ])
 def test_groups(risk, days, group):
     assert group_of(risk, days) == group
@@ -80,7 +80,7 @@ def test_each_group_gets_its_own_offer(big_shop, llm, admin):
     run = start_with(admin, CHRISTMAS)
     assert [(d["customer_id"], d["group"], d["offer"]) for d in run["drafts"]] == [
         (209, "critical", "50% off"), (208, "high", "25% off"), (207, "high", "25% off"),
-        (206, "other", "15% off"), (205, "other", "15% off")]
+        (206, "high", "25% off"), (205, "other", "15% off")]
     for d in run["drafts"]:
         assert d["body"].count(f"Your {d['offer']} is already on your account") == 1
         assert d["body"].count("Valid until 25 December 2026.") == 1 and d["problems"] == []
@@ -93,7 +93,7 @@ def start_with(admin, template_id, audience="all"):
 
 
 @pytest.mark.parametrize("audience, expected", [
-    ("critical", [209]), ("high", [208, 207]), ("other", [206, 205, 204, 203, 202]),
+    ("critical", [209]), ("high", [208, 207, 206]), ("other", [205, 204, 203, 202, 201]),
     ("all", [209, 208, 207, 206, 205]),
 ])
 def test_audience(big_shop, llm, admin, audience, expected):
@@ -106,7 +106,29 @@ def test_a_recent_email_does_not_move_others_to_another_group(big_shop, llm, adm
         sending._save("old", {"customer_id": number, "buyer_type": "regular"}, "approved", "sent", "")
     run = start_with(admin, WIN_BACK)
     assert [(d["customer_id"], d["group"]) for d in run["drafts"]] == [
-        (207, "high"), (206, "other"), (205, "other"), (204, "other"), (203, "other")]
+        (207, "high"), (206, "high"), (205, "other"), (204, "other"), (203, "other")]
+
+
+def test_the_at_risk_page_and_a_run_agree(big_shop, llm, admin):
+    listed = {c["customer_id"]: c["group"] for c in admin.get("/agent/at-risk").json()["customers"]}
+    assert listed[206] == "high"  # a medium risk, but quiet for 300 days
+    run = start_with(admin, WIN_BACK)
+    assert {d["customer_id"]: d["group"] for d in run["drafts"]}.items() <= listed.items()
+
+
+def test_a_started_run_keeps_its_groups(big_shop, llm, admin, monkeypatch):
+    run = start_with(admin, WIN_BACK)
+    before = [(d["group"], d["offer"], d["body"]) for d in run["drafts"]]
+    monkeypatch.setattr(nodes, "group_of", lambda risk, days: "other")  # the rule changes during the run
+    assert {c["group"] for c in admin.get("/agent/at-risk").json()["customers"]} == {"other"}
+    path = f"/agent/runs/{run['run_id']}"
+    assert [(d["group"], d["offer"], d["body"]) for d in admin.get(path).json()["drafts"]] == before
+    for d in run["drafts"]:
+        answered = admin.post(f"{path}/answer", json={"customer_id": d["customer_id"], "action": "approve"})
+        assert answered.status_code in (200, 202), answered.text
+        wait(admin, run["run_id"])
+    done = admin.get(path).json()
+    assert done["status"] == "finished" and [(d["group"], d["offer"], d["body"]) for d in done["drafts"]] == before
 
 
 # --- Templates ---

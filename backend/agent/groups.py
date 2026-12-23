@@ -6,7 +6,7 @@ GROUPS: tuple[Group, ...] = get_args(Group)
 Audience = Literal["all", "critical", "high", "other"]
 AUDIENCES: tuple[Audience, ...] = get_args(Audience)
 
-CRITICAL_DAYS = 180  # high risk and quiet for more days than this is critical
+LONG_QUIET_DAYS = 180  # quiet for more days than this is a long time
 
 
 def risk_levels(scores) -> list[str]:
@@ -20,6 +20,8 @@ def risk_levels(scores) -> list[str]:
 
 
 def group_of(risk: str, days_quiet: int) -> Group:
-    if risk != "high":
-        return "other"
-    return "critical" if days_quiet > CRITICAL_DAYS else "high"
+    """critical: high risk and quiet for a long time. high: only one of the two. other: neither."""
+    high_risk, long_quiet = risk == "high", days_quiet > LONG_QUIET_DAYS
+    if high_risk and long_quiet:
+        return "critical"
+    return "high" if high_risk or long_quiet else "other"

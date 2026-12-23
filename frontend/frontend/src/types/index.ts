@@ -120,6 +120,7 @@ export type BuyerType = "one_time" | "occasional" | "regular";
 export interface AtRiskCustomer {
   customer_id: number;
   risk: Risk;
+  group: OfferGroup;
   days_quiet: number;
   orders: number;
   buyer_type: BuyerType;
@@ -132,7 +133,7 @@ export interface AtRiskPage {
   customers: AtRiskCustomer[];
 }
 
-/** Decided by the backend: critical is high risk and over 180 days quiet, high is other high risk. */
+/** Decided by the backend, in agent/groups.py. */
 export type OfferGroup = "critical" | "high" | "other";
 export type Audience = "all" | OfferGroup;
 

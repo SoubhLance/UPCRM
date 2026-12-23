@@ -74,7 +74,7 @@ def test_at_risk_list(shop, admin):
     sending._save("b", old, "approved", "sent", "")
     page = admin.get("/agent/at-risk").json()
     assert page["dry_run"] is True and page["total"] == 6  # 107 returned everything
-    assert page["customers"][0] == {"customer_id": 106, "risk": "high", "days_quiet": 60, "orders": 6,
+    assert page["customers"][0] == {"customer_id": 106, "risk": "high", "group": "high", "days_quiet": 60, "orders": 6,
                                     "buyer_type": "regular", "last_email_status": "sent"}
     assert page["customers"][1]["last_email_status"] is None
     assert [c["risk"] for c in page["customers"]] == ["high", "high", "medium", "medium", "low", "low"]

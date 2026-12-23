@@ -2,8 +2,8 @@ import type { AgentRunDetail, Audience, OfferGroup } from "@/types";
 
 export const GROUPS: { group: OfferGroup; label: string; meaning: string }[] = [
   { group: "critical", label: "Critical", meaning: "High risk and quiet for over 180 days" },
-  { group: "high", label: "High", meaning: "High risk and quiet for 180 days or less" },
-  { group: "other", label: "Other", meaning: "Medium and low risk" },
+  { group: "high", label: "High", meaning: "High risk, or quiet for over 180 days" },
+  { group: "other", label: "Other", meaning: "Everyone else" },
 ];
 
 export const AUDIENCES: { value: Audience; label: string }[] = [

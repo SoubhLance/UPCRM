@@ -11,6 +11,7 @@ import PageHeader from "@/components/PageHeader";
 import SendModeBanner from "@/components/winback/SendModeBanner";
 import { getAtRisk } from "@/lib/api/agent";
 import { formatNumber, humanize, plural } from "@/lib/format";
+import { groupLabel } from "@/lib/winback";
 import type { AtRiskCustomer, Risk } from "@/types";
 
 export const Route = createFileRoute("/_app/at-risk")({
@@ -29,6 +30,7 @@ const COLUMNS: Column<AtRiskCustomer>[] = [
         <span className="block text-xs text-muted-foreground md:hidden">
           {humanize(c.buyer_type)}, {plural(c.orders, "order")}
           <span className="sm:hidden">
+            , group: {groupLabel(c.group).toLowerCase()}
             {c.last_email_status && `, last email: ${humanize(c.last_email_status).toLowerCase()}`}
           </span>
         </span>
@@ -36,6 +38,7 @@ const COLUMNS: Column<AtRiskCustomer>[] = [
     ),
   },
   { header: "Risk", cell: (c) => <StatusBadge status={c.risk} /> },
+  { header: "Group", from: "sm", cell: (c) => groupLabel(c.group) },
   { header: "Days quiet", align: "right", cell: (c) => formatNumber(c.days_quiet) },
   { header: "Orders", from: "md", align: "right", cell: (c) => formatNumber(c.orders) },
   { header: "Buyer type", from: "md", cell: (c) => humanize(c.buyer_type) },
@@ -98,7 +101,8 @@ function AtRiskList() {
           ]}
         />
         <p className="basis-full text-sm text-muted-foreground sm:flex-1 sm:basis-0">
-          Risk compares a customer with the other customers. It is not a percentage.
+          Risk compares a customer with the other customers. It is not a percentage. The group
+          decides the offer.
         </p>
         <p className="text-sm text-muted-foreground" aria-live="polite">
           {query.data && !query.isError && plural(query.data.total, "customer")}
