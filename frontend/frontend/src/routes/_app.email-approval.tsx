@@ -16,12 +16,14 @@ import ConfirmDialog from "@/components/winback/ConfirmDialog";
 import DraftReview from "@/components/winback/DraftReview";
 import RunResults from "@/components/winback/RunResults";
 import RunWorking from "@/components/winback/RunWorking";
+import RunPlan from "@/components/winback/RunPlan";
 import SendModeBanner from "@/components/winback/SendModeBanner";
+import StartRun from "@/components/winback/StartRun";
 import { answerDraft, cancelRun, continueRun, getRun, getRuns, startRun } from "@/lib/api/agent";
 import { apiErrorMessage } from "@/lib/api/client";
 import { formatDateTime, plural } from "@/lib/format";
 import { countEmails, isSending, type EmailCount } from "@/lib/winback";
-import type { AgentRun, AgentRunDetail, DraftReply } from "@/types";
+import type { AgentRun, AgentRunDetail, Audience, DraftReply } from "@/types";
 
 export const Route = createFileRoute("/_app/email-approval")({
   // The run is in the address, so a reload and the back button keep it open
@@ -44,8 +46,13 @@ const RUN_COLUMNS: Column<AgentRun>[] = [
   { header: "Started", cell: (r) => formatDateTime(r.started_at) },
   { header: "Status", cell: (r) => <StatusBadge status={r.status} /> },
   {
-    header: "Started by",
+    header: "Template",
     from: "md",
+    cell: (r) => r.template_name ?? <span className="text-muted-foreground">None</span>,
+  },
+  {
+    header: "Started by",
+    from: "lg",
     cell: (r) => (r.started_by === "terminal" ? "Terminal" : r.started_by),
   },
   {
@@ -64,12 +71,14 @@ const RUN_COLUMNS: Column<AgentRun>[] = [
 ];
 
 /** For a confirmation: how many emails go out, and how many do not. */
-function describeEmails({ send, skip }: EmailCount): string {
+function describeEmails({ send, skip, reason }: EmailCount): string {
   const sent = send
     ? `${plural(send, "email")} will go out to the test addresses.`
     : "No emails will go out.";
   const skipped = skip
-    ? ` ${plural(skip, "approved email")} will be skipped, because there is no test address left.`
+    ? ` ${plural(skip, "approved email")} will be skipped, because ${
+        reason === "expired" ? "the offer has expired" : "there is no test address left"
+      }.`
     : "";
   return sent + skipped;
 }
@@ -84,7 +93,7 @@ function EmailApprovalPage() {
     <div className="space-y-6">
       <PageHeader
         title="Email approval"
-        description="AI writes win-back emails for the five best customers to win back. Nothing goes out before you have read and approved it."
+        description="AI writes an email for each of the five best customers to win back, and code adds the offer. Nothing goes out before you have read and approved it."
       />
       <AdminOnly>
         <Approval />
@@ -134,13 +143,13 @@ function Approval() {
     navigate({ search: id ? { run: id } : {} });
   };
 
-  const start = async () => {
+  const start = async (templateId: number, audience: Audience) => {
     if (startingNow.current) return;
     startingNow.current = true;
     setStarting(true);
     setMessage(null);
     try {
-      const started = await startRun();
+      const started = await startRun(templateId, audience);
       queryClient.setQueryData(runKey(started.run_id), started);
       show(started.run_id);
     } catch (err) {
@@ -195,18 +204,18 @@ function Approval() {
 
       {runs.data && !runs.isError && !shownIsActive && (
         <Panel title={active ? "Another run is still open" : "Start a new run"}>
-          <p className="max-w-prose text-sm text-muted-foreground">
-            {active
-              ? "Only one run can be open at a time. Finish or cancel it before you start a new one."
-              : "It chooses five customers and writes one email for each. You then approve, edit or reject them one by one."}
-          </p>
-          <Button
-            className="mt-4 h-11 self-start px-5"
-            disabled={starting}
-            onClick={() => (active ? show(active.run_id) : start())}
-          >
-            {active ? "Go to the open run" : starting ? "Starting…" : "Start a run"}
-          </Button>
+          {active ? (
+            <>
+              <p className="max-w-prose text-sm text-muted-foreground">
+                Only one run can be open at a time. Finish or cancel it before you start a new one.
+              </p>
+              <Button className="mt-4 h-11 self-start px-5" onClick={() => show(active.run_id)}>
+                Go to the open run
+              </Button>
+            </>
+          ) : (
+            <StartRun starting={starting} onStart={start} />
+          )}
         </Panel>
       )}
 
@@ -275,7 +284,7 @@ function RunView({ run, onMessage }: RunViewProps) {
           }
         : {
             tone: "warning",
-            text: `${notDone} ${apiErrorMessage(err, "Something went wrong on the server")}. This page now shows the run as it is.`,
+            text: `${notDone} ${apiErrorMessage(err, "Something went wrong on the server").replace(/\.$/, "")}. This page now shows the run as it is.`,
           },
     );
     await loadAgain();
@@ -369,6 +378,7 @@ function RunView({ run, onMessage }: RunViewProps) {
 
   return (
     <>
+      <RunPlan run={run} />
       {run.status === "working" && (
         <RunWorking key={`${run.draft_count} ${run.decided_count}`} run={run} />
       )}
@@ -378,6 +388,8 @@ function RunView({ run, onMessage }: RunViewProps) {
           draft={draft}
           position={run.decided_count + 1}
           total={run.draft_count}
+          validUntil={run.valid_until}
+          expired={run.offer_expired}
           saving={saving}
           onAnswer={answer}
         />

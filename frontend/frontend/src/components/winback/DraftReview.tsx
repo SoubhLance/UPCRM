@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { formatNumber, humanize } from "@/lib/format";
+import { formatDay, formatNumber, humanize } from "@/lib/format";
+import { groupLabel } from "@/lib/winback";
 import type { AgentDraft, DraftReply } from "@/types";
 import EmailPreview from "./EmailPreview";
 
@@ -15,6 +16,10 @@ interface DraftReviewProps {
   /** Which draft this is, counted from 1. */
   position: number;
   total: number;
+  /** The last day of the offer. */
+  validUntil: string | null;
+  /** The last day is over, so the draft cannot be approved. */
+  expired: boolean;
   /** An answer is being saved: every button is off. */
   saving: boolean;
   /** Resolves to true when the answer was saved. */
@@ -26,12 +31,19 @@ export default function DraftReview({
   draft,
   position,
   total,
+  validUntil,
+  expired,
   saving,
   onAnswer,
 }: DraftReviewProps) {
   const [mode, setMode] = useState<"view" | "edit" | "reject">("view");
   const top = useRef<HTMLDivElement>(null);
   const hasProblems = draft.problems.length > 0;
+  const hint = expired
+    ? "The offer has expired, so this draft cannot be approved. Reject it or cancel the run."
+    : hasProblems
+      ? "This draft has problems, so it cannot be approved. Edit or reject it."
+      : null;
 
   // A new draft: start reading at the top, also with a screen reader
   useEffect(() => top.current?.focus(), []);
@@ -72,8 +84,8 @@ export default function DraftReview({
               <div className="mt-5 flex flex-wrap gap-3">
                 <Button
                   className="h-11 flex-1 px-5 sm:flex-none"
-                  disabled={saving || hasProblems}
-                  aria-describedby={hasProblems ? "approve-hint" : undefined}
+                  disabled={saving || hint !== null}
+                  aria-describedby={hint ? "approve-hint" : undefined}
                   onClick={() => answer({ action: "approve" })}
                 >
                   <Check /> {saving ? "Saving…" : "Approve"}
@@ -94,9 +106,9 @@ export default function DraftReview({
                 >
                   <X /> Reject
                 </Button>
-                {hasProblems && (
+                {hint && (
                   <p id="approve-hint" className="basis-full text-sm text-muted-foreground">
-                    This draft has problems, so it cannot be approved. Edit or reject it.
+                    {hint}
                   </p>
                 )}
               </div>
@@ -107,6 +119,10 @@ export default function DraftReview({
       <Panel title={`Customer ${draft.customer_id}`}>
         <dl className="-my-3 divide-y text-sm">
           {[
+            // Runs from before there were templates have no group
+            ...(draft.group ? [["Group", groupLabel(draft.group)]] : []),
+            ["Offer", draft.offer.charAt(0).toUpperCase() + draft.offer.slice(1)],
+            ...(validUntil ? [["Valid until", formatDay(validUntil, true)]] : []),
             ["Buyer type", humanize(draft.buyer_type)],
             ["Orders", formatNumber(draft.orders)],
             ["Days quiet", formatNumber(draft.days_quiet)],

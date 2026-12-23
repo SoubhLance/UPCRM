@@ -16,6 +16,8 @@ from agent.state import WinBackState
 CHECKPOINT_FILE = Path(__file__).resolve().parents[1] / "db" / "agent_runs.sqlite"
 
 EMPTY_STATE = {
+    "template": None,
+    "audience": "all",
     "customers": [],
     "drafts": [],
     "problems": [],

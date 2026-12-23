@@ -14,6 +14,7 @@ import { Route as AppRouteImport } from './routes/_app'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AppUploadRouteImport } from './routes/_app.upload'
 import { Route as AppSettingsRouteImport } from './routes/_app.settings'
+import { Route as AppOffersRouteImport } from './routes/_app.offers'
 import { Route as AppInactiveRouteImport } from './routes/_app.inactive'
 import { Route as AppEmailApprovalRouteImport } from './routes/_app.email-approval'
 import { Route as AppDatabaseRouteImport } from './routes/_app.database'
@@ -47,6 +48,11 @@ const AppUploadRoute = AppUploadRouteImport.update({
 const AppSettingsRoute = AppSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppOffersRoute = AppOffersRouteImport.update({
+  id: '/offers',
+  path: '/offers',
   getParentRoute: () => AppRoute,
 } as any)
 const AppInactiveRoute = AppInactiveRouteImport.update({
@@ -112,6 +118,7 @@ export interface FileRoutesByFullPath {
   '/database': typeof AppDatabaseRoute
   '/email-approval': typeof AppEmailApprovalRoute
   '/inactive': typeof AppInactiveRoute
+  '/offers': typeof AppOffersRoute
   '/settings': typeof AppSettingsRoute
   '/upload': typeof AppUploadRoute
   '/campaigns/$id': typeof AppCampaignsIdRoute
@@ -128,6 +135,7 @@ export interface FileRoutesByTo {
   '/database': typeof AppDatabaseRoute
   '/email-approval': typeof AppEmailApprovalRoute
   '/inactive': typeof AppInactiveRoute
+  '/offers': typeof AppOffersRoute
   '/settings': typeof AppSettingsRoute
   '/upload': typeof AppUploadRoute
   '/campaigns/$id': typeof AppCampaignsIdRoute
@@ -146,6 +154,7 @@ export interface FileRoutesById {
   '/_app/database': typeof AppDatabaseRoute
   '/_app/email-approval': typeof AppEmailApprovalRoute
   '/_app/inactive': typeof AppInactiveRoute
+  '/_app/offers': typeof AppOffersRoute
   '/_app/settings': typeof AppSettingsRoute
   '/_app/upload': typeof AppUploadRoute
   '/_app/campaigns/$id': typeof AppCampaignsIdRoute
@@ -164,6 +173,7 @@ export interface FileRouteTypes {
     | '/database'
     | '/email-approval'
     | '/inactive'
+    | '/offers'
     | '/settings'
     | '/upload'
     | '/campaigns/$id'
@@ -180,6 +190,7 @@ export interface FileRouteTypes {
     | '/database'
     | '/email-approval'
     | '/inactive'
+    | '/offers'
     | '/settings'
     | '/upload'
     | '/campaigns/$id'
@@ -197,6 +208,7 @@ export interface FileRouteTypes {
     | '/_app/database'
     | '/_app/email-approval'
     | '/_app/inactive'
+    | '/_app/offers'
     | '/_app/settings'
     | '/_app/upload'
     | '/_app/campaigns/$id'
@@ -243,6 +255,13 @@ declare module '@tanstack/react-router' {
       path: '/settings'
       fullPath: '/settings'
       preLoaderRoute: typeof AppSettingsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/offers': {
+      id: '/_app/offers'
+      path: '/offers'
+      fullPath: '/offers'
+      preLoaderRoute: typeof AppOffersRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/inactive': {
@@ -340,6 +359,7 @@ interface AppRouteChildren {
   AppDatabaseRoute: typeof AppDatabaseRoute
   AppEmailApprovalRoute: typeof AppEmailApprovalRoute
   AppInactiveRoute: typeof AppInactiveRoute
+  AppOffersRoute: typeof AppOffersRoute
   AppSettingsRoute: typeof AppSettingsRoute
   AppUploadRoute: typeof AppUploadRoute
 }
@@ -354,6 +374,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppDatabaseRoute: AppDatabaseRoute,
   AppEmailApprovalRoute: AppEmailApprovalRoute,
   AppInactiveRoute: AppInactiveRoute,
+  AppOffersRoute: AppOffersRoute,
   AppSettingsRoute: AppSettingsRoute,
   AppUploadRoute: AppUploadRoute,
 }

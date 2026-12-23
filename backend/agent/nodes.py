@@ -6,10 +6,12 @@ import pandas as pd
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import interrupt
 
-from agent.checks import check_draft
+from agent.checks import check_email
 from agent.drafting import make_email, write_emails
+from agent.groups import group_of, risk_levels
+from agent.offers import is_expired, offer_for, offer_text
 from agent.sending import deliver, recently_emailed
-from agent.state import BuyerType, Draft, PickedCustomer, WinBackState
+from agent.state import BuyerType, PickedCustomer, WinBackState
 from ml.rank_customers import PROCESSED, load_model, rank_customers
 
 logger = logging.getLogger(__name__)
@@ -26,12 +28,15 @@ def buyer_type(orders: int) -> BuyerType:
     return "occasional" if orders <= 4 else "regular"
 
 
-def load_ranked(leave_out=(), top_n: int | None = None) -> pd.DataFrame:
-    """The customers ranked by the saved churn model, best first."""
-    table = pd.read_csv(RETAIL_TEST, index_col="customer_id")
-    table = table.drop(index=list(leave_out), errors="ignore")
+def load_ranked() -> pd.DataFrame:
+    """All customers ranked by the saved churn model, best first, with their risk and group.
+
+    The risk compares a customer with all others, so nobody may be left out before this.
+    """
     model, features = load_model()
-    return rank_customers(table, model, features, top_n=top_n)
+    ranked = rank_customers(pd.read_csv(RETAIL_TEST, index_col="customer_id"), model, features, top_n=None)
+    ranked = ranked.assign(risk=risk_levels(ranked["churn_score"]))
+    return ranked.assign(group=[group_of(r, days) for r, days in zip(ranked["risk"], ranked["recency_days"])])
 
 
 def as_customer(row) -> PickedCustomer:
@@ -44,14 +49,26 @@ def as_customer(row) -> PickedCustomer:
         "days_quiet": int(row.recency_days),
         "orders": int(row.frequency),
         "buyer_type": buyer_type(int(row.frequency)),
+        "group": row.group,
     }
 
 
 def pick(state: WinBackState) -> dict:
     """Choose the best customers to win back, using the saved churn model."""
+    ranked = load_ranked()
     # Not again within 30 days of an email that was sent or maybe sent. Dry runs do not count.
-    ranked = load_ranked(leave_out=recently_emailed(), top_n=TOP_N)
-    return {"customers": [as_customer(row) for row in ranked.itertuples()]}
+    ranked = ranked.drop(index=list(recently_emailed()), errors="ignore")
+    audience = state.get("audience", "all")
+    if audience != "all":
+        ranked = ranked[ranked["group"] == audience]
+    return {"customers": [as_customer(row) for row in ranked.head(TOP_N).itertuples()]}
+
+
+def _offer(state: WinBackState, customer: PickedCustomer) -> dict:
+    """What make_email needs to know: this customer's offer and the last valid day."""
+    template = state.get("template")
+    return {"offer": offer_for(template, customer.get("group")),
+            "valid_until": template["valid_until"] if template else None}
 
 
 def draft(state: WinBackState) -> dict:
@@ -60,8 +77,10 @@ def draft(state: WinBackState) -> dict:
     failed = {p["customer_id"]: p["problems"] for p in state["problems"]}
     todo = [c for c in state["customers"] if c["customer_id"] not in drafts or c["customer_id"] in failed]
 
-    for customer, email in zip(todo, write_emails(todo, failed)):
+    for customer, text in zip(todo, write_emails(todo, failed, state.get("template"))):
         number = customer["customer_id"]
+        # The LLM wrote the subject and the message, the code adds the offer
+        email = {**text, **make_email(text["subject"], text["message"], **_offer(state, customer))}
         attempts = drafts[number]["attempts"] + 1 if number in drafts else 1
         drafts[number] = {"customer_id": number, **email, "attempts": attempts}
     # What we return replaces the old list, so the good drafts must be in it too
@@ -73,14 +92,10 @@ def check(state: WinBackState) -> dict:
     customers = {c["customer_id"]: c for c in state["customers"]}
     problems = []
     for d in state["drafts"]:
-        found = _check(d, customers[d["customer_id"]])
+        found = check_email(d, customers[d["customer_id"]], state.get("template"))
         if found:
             problems.append({"customer_id": d["customer_id"], "problems": found})
     return {"problems": problems}
-
-
-def _check(d: Draft, customer: PickedCustomer) -> list[str]:
-    return check_draft(d["subject"], d["message"], customer["buyer_type"], customer["days_quiet"], body=d["body"])
 
 
 def needs_redraft(state: WinBackState) -> bool:
@@ -101,15 +116,18 @@ def approve(state: WinBackState) -> dict:
     customer = next(c for c in state["customers"] if c["customer_id"] == d["customer_id"])
     problems = next((p["problems"] for p in state["problems"] if p["customer_id"] == d["customer_id"]), [])
 
+    offer = _offer(state, customer)
+
     answer = interrupt({
         "customer_id": d["customer_id"], "buyer_type": customer["buyer_type"], "orders": customer["orders"],
         "days_quiet": customer["days_quiet"], "subject": d["subject"], "message": d["message"],
         "body": d["body"], "problems": problems,
+        "group": customer.get("group"), "offer": offer_text(offer["offer"]), "valid_until": offer["valid_until"],
     })
 
     action = answer.get("action")
     decided_by = answer.get("decided_by", "terminal")  # the API adds the admin ID
-    if action == "approve" and not problems:
+    if action == "approve" and not problems and not is_expired(offer["valid_until"]):
         decision = {"customer_id": d["customer_id"], "decision": "approved", "reason": "",
                     "decided_by": decided_by}
         return {"decisions": [*state["decisions"], decision]}
@@ -121,15 +139,16 @@ def approve(state: WinBackState) -> dict:
             return {"decisions": [*state["decisions"], decision]}
     if action == "edit":
         # An edited draft goes through the same check. The code still builds the body.
-        email = make_email(answer.get("subject", d["subject"]).strip(), answer.get("message", d["message"]).strip())
+        email = make_email(answer.get("subject", d["subject"]).strip(), answer.get("message", d["message"]).strip(),
+                           **offer)
         edited = {**d, **email, "source": "edited"}
-        found = _check(edited, customer)
+        found = check_email(edited, customer, state.get("template"))
         others = [p for p in state["problems"] if p["customer_id"] != d["customer_id"]]
         return {
             "drafts": [edited if x["customer_id"] == d["customer_id"] else x for x in state["drafts"]],
             "problems": others + ([{"customer_id": d["customer_id"], "problems": found}] if found else []),
         }
-    # A draft with problems cannot be approved, and a reject needs a reason: ask again
+    # A draft with problems or an expired offer cannot be approved, and a reject needs a reason: ask again
     return {}
 
 
@@ -162,7 +181,7 @@ def send(state: WinBackState, config: RunnableConfig) -> dict:
     # The place among the approved customers picks the test address, the same on every resume
     approved = [x["customer_id"] for x in state["decisions"] if x["decision"] == "approved"]
     slot = approved.index(number) if number in approved else -1
-    result = deliver(run_id, decision, customer, d, problems, slot)
+    result = deliver(run_id, decision, customer, d, problems, slot, state.get("template"))
     return {"results": [*state["results"], result]}
 
 

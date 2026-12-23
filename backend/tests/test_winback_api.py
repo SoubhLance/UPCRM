@@ -12,7 +12,7 @@ from sqlalchemy import inspect, text
 
 import database
 from agent import nodes, run_agent, runs, sending
-from agent.at_risk import risk_levels
+from agent.groups import risk_levels
 from agent.graph import build_graph, run_config, sqlite_checkpointer
 from models import AgentEmail, AgentRun
 from test_agent import FIRST, GOOD, SECOND, llm, mail, shop  # noqa: F401
@@ -30,8 +30,13 @@ def wait(admin, run_id):
     pytest.fail("the run is still working")
 
 
+def begin(admin, template_id=1, audience="all"):
+    """Template 1 is "Win back"."""
+    return admin.post("/agent/runs", json={"template_id": template_id, "audience": audience})
+
+
 def start(admin):
-    response = admin.post("/agent/runs")
+    response = begin(admin)
     assert response.status_code == 202, response.text
     return wait(admin, response.json()["run_id"])
 
@@ -123,11 +128,11 @@ def test_dry_run_is_reported_and_sends_nothing(shop, llm, smtp, admin, monkeypat
 
 def test_only_one_active_run(shop, llm, admin):
     run = start(admin)
-    response = admin.post("/agent/runs")
+    response = begin(admin)
     assert response.status_code == 409 and run["run_id"] in response.json()["detail"]
     reject_all(admin, run)
     with ThreadPoolExecutor(4) as pool:
-        codes = sorted(r.status_code for r in pool.map(lambda _: admin.post("/agent/runs"), range(4)))
+        codes = sorted(r.status_code for r in pool.map(lambda _: begin(admin), range(4)))
     assert codes == [202, 409, 409, 409]
 
 
@@ -138,14 +143,14 @@ def test_run_finished_in_the_terminal_does_not_block(shop, llm, admin, run_file)
         for _ in range(5):
             graph.invoke(Command(resume={"action": "reject", "reason": "no"}), run_config(run["run_id"]))
     assert {r.decided_by for r in saved_emails().values()} == {"terminal"}
-    assert admin.post("/agent/runs").status_code == 202
+    assert begin(admin).status_code == 202
 
 
 def test_start_answers_before_the_drafts_are_ready(shop, llm, admin, monkeypatch):
     ready, real = threading.Event(), nodes.write_emails
     monkeypatch.setattr(nodes, "write_emails", lambda *args: ready.wait(10) and real(*args))
     try:
-        response = admin.post("/agent/runs")
+        response = begin(admin)
         run = response.json()
         assert response.status_code == 202 and run["status"] == "working" and run["drafts"] == []
         assert run["open_in_terminal"] is False  # the API itself is working
@@ -194,7 +199,7 @@ def test_stopped_run_can_be_continued(shop, llm, mail, admin):
     mail.crash = True
     answer(admin, run, 106)
     stopped = reject_all(admin, run)
-    assert stopped["status"] == "stopped" and admin.post("/agent/runs").status_code == 409
+    assert stopped["status"] == "stopped" and begin(admin).status_code == 409
     response = admin.post(f"/agent/runs/{run['run_id']}/continue")
     assert response.status_code == 202
     done = wait(admin, run["run_id"])
@@ -290,7 +295,7 @@ def test_cancel_is_refused_while_working_or_finished(shop, llm, admin, monkeypat
     ready, real = threading.Event(), nodes.write_emails
     monkeypatch.setattr(nodes, "write_emails", lambda *args: ready.wait(10) and real(*args))
     try:
-        run = admin.post("/agent/runs").json()
+        run = begin(admin).json()
         assert cancel(admin, run).status_code == 409
     finally:
         ready.set()
@@ -313,7 +318,7 @@ def test_terminal_run_is_in_the_list_and_blocks_the_api(shop, llm, admin, monkey
     terminal(monkeypatch, typed=["a", "q"])
     [run] = admin.get("/agent/runs").json()["runs"]
     assert (run["started_by"], run["status"], run["decided_count"]) == ("terminal", "waiting", 1)
-    assert admin.post("/agent/runs").status_code == 409
+    assert begin(admin).status_code == 409
     with pytest.raises(SystemExit, match="still active"):  # a second terminal run
         terminal(monkeypatch)
     terminal(monkeypatch, "--resume", run["run_id"], typed=["r", "no"] * 4)
@@ -394,7 +399,7 @@ def test_lock_works_between_processes_and_is_freed_when_one_dies(run_file):
 
 def test_errors_also_say_if_dry_run_is_on(shop, llm, admin, viewer):
     run = start(admin)
-    for response, code in ((admin.post("/agent/runs"), 409), (admin.get("/agent/runs/nope"), 404),
+    for response, code in ((begin(admin), 409), (admin.get("/agent/runs/nope"), 404),
                            (answer(admin, run, 106, "reject"), 422)):
         assert response.status_code == code and response.json()["dry_run"] is True
     assert "dry_run" not in viewer.get("/agent/runs").json()
@@ -429,7 +434,7 @@ def test_terminal_flag_is_cleared_when_the_terminal_crashes(shop, llm, admin, mo
 ])
 def test_address_count_is_a_number_and_matches_what_is_sent(shop, llm, smtp, admin, monkeypatch, addresses, count):
     monkeypatch.setenv("TEST_EMAILS", addresses)
-    response = admin.post("/agent/runs")
+    response = begin(admin)
     run = wait(admin, response.json()["run_id"])
     assert response.json()["test_address_count"] == run["test_address_count"] == count
     for number in (106, 105, 104, 103, 102):

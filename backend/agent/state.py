@@ -2,7 +2,9 @@
 
 LangGraph can save it at every step, so real names and email addresses must never be in it.
 """
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
+
+from agent.groups import Audience, Group
 
 BuyerType = Literal["one_time", "occasional", "regular"]  # 1, 2 to 4, 5 or more orders
 
@@ -12,6 +14,17 @@ class PickedCustomer(TypedDict):
     days_quiet: int
     orders: int
     buyer_type: BuyerType
+    group: NotRequired[Group]  # decides the offer. Runs from before templates do not have it
+
+
+class TemplateCopy(TypedDict):
+    """The template as it was when the run started. Later edits do not change it."""
+    template_id: int
+    name: str
+    occasion: str  # for the LLM
+    theme_note: str  # for the LLM
+    offers: dict[Group, dict]  # one offer per group, see agent.offers. Never for the LLM
+    valid_until: str | None  # a day like "2026-12-25"
 
 
 class Draft(TypedDict):
@@ -44,6 +57,9 @@ class SendResult(TypedDict):
 
 
 class WinBackState(TypedDict):
+    # Set at the start. Runs from before templates do not have these two, see offers.OLD_OFFER
+    template: NotRequired[TemplateCopy | None]
+    audience: NotRequired[Audience]
     customers: list[PickedCustomer]  # filled by pick
     drafts: list[Draft]  # filled by draft
     problems: list[Problem]  # filled by check, only for drafts that failed

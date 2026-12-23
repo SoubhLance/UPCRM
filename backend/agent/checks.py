@@ -1,13 +1,15 @@
 """Rules for a draft, in plain Python. An LLM can break its own rules, this code cannot.
 
 The rules are strict on purpose: a wrong rejection costs one redraft, a wrong pass could reach a customer.
-The problem texts go back to the LLM for the redraft, so they must not contain customer details.
+The problem texts go back to the LLM for the redraft, so they must not contain customer details,
+and they must not say what this customer's offer is.
 """
 import re
 import unicodedata
 
-from agent.drafting import DISCOUNT_PERCENT, OFFER_LINE, OPT_OUT_LINE, PLACEHOLDER, build_body
-from agent.state import BuyerType
+from agent.drafting import OPT_OUT_LINE, PLACEHOLDER, build_body, gets_greeting
+from agent.offers import OLD_OFFER, offer_for, offer_line, offer_text, valid_line
+from agent.state import BuyerType, Draft, PickedCustomer, TemplateCopy
 
 SUBJECT_LENGTH = (5, 80)  # characters
 MESSAGE_LENGTH = (40, 400)
@@ -24,9 +26,7 @@ NUMBER = (
 )
 MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*"
 
-OUR_OFFER = _words(rf"(?<![\d.,]){DISCOUNT_PERCENT}\s?% off\b")
 PERCENT = _words(r"(\w+(?:[.,]\d+)?)[\s-]*(?:%|percent\b|per cent\b)")
-ALLOWED_PERCENTS = {str(DISCOUNT_PERCENT), "ten"}
 OTHER_OFFER = _words(
     r"\d+\s*(?:-|\u2013|to)\s*\d+\s*%",  # 10-50%
     r"[£$€]\s*\d+", r"\d+\s*[£$€]", r"\b\d+\s*off\b", rf"\b{NUMBER} off\b",
@@ -80,7 +80,7 @@ TIME_TOGETHER = _words(
     r"\ball (?:this|these|that|those) (?:time|months)\b", r"\b(?:since|from) (?:the )?(?:start|beginning|day one)\b",
     r"\b(?:history|relationship|together)\b",
 )
-# They have been quiet for months, so anything about recent orders is false.
+# The LLM does not know what they ordered or when, so it must not talk about recent orders.
 FALSE_TIME = _words(
     r"\b(?:recently|lately)\b", r"\brecent\b",
     r"\b(?:last|past) (?:week|weekend|month)\b", r"\byesterday\b", r"\bthe other day\b",
@@ -107,6 +107,14 @@ PRODUCTS_OR_STOCK = _words(
     r"\blaunch\w*", r"\bproducts?\b", r"\bitems?\b", r"\bselection\b", r"\blatest\b", r"\bjust (?:in|landed|added)\b",
     r"\bback in(?! (?:the |our )?shop\b)", r"\bseason\w*", r"\bfavou?rites?\b",
 )
+# Wishes that are fine, although "new", "year" and "season" are not allowed in other places
+WISHES = _words(r"\b(?:the )?new year\b", r"\bseason['\u2019]?s greetings\b", r"\b(?:festive|holiday) season\b")
+# For customers who ordered not long ago
+ABSENCE = _words(
+    r"\bmiss(?:ed|es|ing)?\b", r"\ba (?:long |little |good |short )?while\b", r"\b(?:long|some) time\b", r"\bso long\b",
+    r"\b(?:come|coming|came|welcome|welcoming|see|seeing|have|having|get|getting|win|be)(?: \w+)? back\b",
+    r"\bbeen away\b", r"\breturn(?:ed|ing)?\b", r"\blost touch\b",
+)
 STYLE_WORDS = _words(r"\btruly\b", r"\bincredibl\w*", r"\bjourneys?\b", r"\bcommunity\b")
 
 
@@ -119,15 +127,42 @@ def _false_times(text: str) -> list[str]:
     return _found(FALSE_TIME, MISSED_LATELY.sub(lambda m: re.sub(r"\b(?:lately|recently)\b", "", m.group(), flags=re.I), text))
 
 
+def offer_or_contact_words(text: str) -> list[str]:
+    """What must not be in a text for the LLM, or the LLM would put it in the email."""
+    text = " ".join(unicodedata.normalize("NFKC", text).split())
+    patterns = (PERCENT, OTHER_OFFER, DISCOUNT_TALK, PRESSURE, TIME_LEFT, EMAIL, LINK, PHONE, _words(r"[{}\[\]<>]"))
+    found = [words.strip() for pattern in patterns for words in _found(pattern, text)]
+    # Without words that are a part of another one, such as "%" in "40%"
+    return [w for w in dict.fromkeys(found) if not any(w != other and w in other for other in found)]
+
+
+def _own_offer(offer: dict) -> re.Pattern:
+    """This customer's offer in words, such as "30% off". Not as a part of "130% off" or "up to 30% off"."""
+    words = re.escape(offer_text(offer)).replace("%", r"\s?%")
+    return _words(rf"(?<![\w.,$\u2013-])(?<!up to ){words}(?![\w%]|[.,]\d)")
+
+
+def check_email(draft: Draft, customer: PickedCustomer, template: TemplateCopy | None) -> list[str]:
+    """check_draft with this customer's own offer. template is the copy in the run's state."""
+    return check_draft(
+        draft["subject"], draft["message"], customer["buyer_type"], customer["days_quiet"], body=draft["body"],
+        offer=offer_for(template, customer.get("group")), valid_until=template["valid_until"] if template else None,
+        # Drafts from before templates were written with other rules
+        hello=template is not None and gets_greeting(customer["days_quiet"]),
+    )
+
+
 def check_draft(
-    subject: str, message: str, buyer_type: BuyerType, days_quiet: int, body: str | None = None
+    subject: str, message: str, buyer_type: BuyerType, days_quiet: int, body: str | None = None,
+    offer: dict = OLD_OFFER, valid_until: str | None = None, hello: bool = False,
 ) -> list[str]:
     """Return the problems in plain words. An empty list means the draft is fine.
 
     message is the part the LLM (or a person) wrote. body is the whole email, built from it if not given.
+    offer is the only one allowed. hello: this customer gets a greeting, not a win-back email.
     """
     if body is None:
-        body = build_body(message)
+        body = build_body(message, offer, valid_until)
     problems = []
 
     # NFKC turns look-alike characters into normal ones, such as a wide percent sign.
@@ -136,32 +171,39 @@ def check_draft(
         return " ".join(unicodedata.normalize("NFKC", text).split())
 
     text = clean(f"{subject}\n{body}")
+    fixed = [("offer", offer_line(offer)), ("opt-out", OPT_OUT_LINE)]
+    if valid_until:
+        fixed.append(("valid until", valid_line(valid_until)))
+    # The rest is what the code did not write. The lines of the code have an offer and a date.
+    rest = text
+    for _, line in fixed:
+        rest = rest.replace(clean(line), " ", 1)
 
     if PLACEHOLDER not in body:
         problems.append(f"{PLACEHOLDER} is missing from the body")
     if re.search(r"[{}\[\]<>]", text.replace(PLACEHOLDER, "")):
         problems.append("there is another placeholder or bracket")
 
-    offers = [m.group() for m in PERCENT.finditer(text) if m.group(1).lower() not in ALLOWED_PERCENTS]
-    offers += _found(OTHER_OFFER, text)
-    if offers:
-        problems.append(f"offer other than {DISCOUNT_PERCENT}% off: {', '.join(offers)}")
-    if not OUR_OFFER.search(clean(body)):
-        problems.append(f'the body does not say "{DISCOUNT_PERCENT}% off"')
+    own = _own_offer(offer)
+    not_own = own.sub(" ", rest)
+    if offers := _found(PERCENT, not_own) + _found(OTHER_OFFER, not_own):
+        problems.append(f"an offer other than the right one: {', '.join(offers)}")
+    if clean(offer_line(offer)) not in clean(body) and not own.search(clean(body)):
+        problems.append("the body does not say the right offer")
     # Do not repeat the customer's number of days, because this text goes to the LLM
-    pressure = [p if str(days_quiet) not in p else "a number of days" for p in _found(PRESSURE, text) + _found(TIME_LEFT, text)]
+    pressure = [p if str(days_quiet) not in p else "a number of days" for p in _found(PRESSURE, rest) + _found(TIME_LEFT, rest)]
     if pressure:
         problems.append(f"deadline, date or pressure: {', '.join(pressure)}")
 
-    # "10%" is our offer, not a number of days
-    if re.search(rf"(?<![\d.,]){days_quiet}(?!\d|\s*%)", text) or DAYS_IN_WORDS.search(text):
+    # A number in the offer or in the last valid day is not a number of days
+    if re.search(rf"(?<![\d.,]){days_quiet}(?!\d|\s*%)", rest) or DAYS_IN_WORDS.search(rest):
         problems.append("the exact number of days since the last order is mentioned")
 
     if EMAIL.search(text):
         problems.append("there is an email address")
     if LINK.search(EMAIL.sub("", text)):
         problems.append("there is a link")
-    if PHONE.search(text):
+    if PHONE.search(rest):
         problems.append("there is a phone number")
 
     if buyer_type != "regular" and (words := _found(ONLY_FOR_REGULAR, text)):
@@ -176,8 +218,11 @@ def check_draft(
     if words := _false_times(clean(subject)):
         problems.append(f"a false claim about recent orders in the subject: {', '.join(words)}")
 
+    if hello and (words := _found(ABSENCE, clean(f"{subject}\n{message}"))):
+        problems.append(f"this customer ordered not long ago, so no words about missing them: {', '.join(words)}")
+
     # The fixed lines come from the code, once each
-    for name, line in (("offer", OFFER_LINE), ("opt-out", OPT_OUT_LINE)):
+    for name, line in fixed:
         if body.count(line) != 1:
             problems.append(f"the {name} line must appear exactly once, found {body.count(line)}")
 
@@ -205,6 +250,6 @@ def check_message(message: str) -> list[str]:
         (PRODUCTS_OR_STOCK, "a claim about products, new arrivals or stock"),
         (STYLE_WORDS, "words to avoid"),
     ):
-        if words := _found(pattern, text):
+        if words := _found(pattern, WISHES.sub(" ", text)):
             problems.append(f"{what}: {', '.join(words)}")
     return problems

@@ -10,6 +10,7 @@ Two things keep it to one run at a time, in the API and the terminal together:
   second lock, only so that the API can say who is working.
 """
 import hashlib
+import json
 import logging
 import sqlite3
 import threading
@@ -20,7 +21,10 @@ from langgraph.types import Command
 from sqlalchemy.exc import IntegrityError
 
 from agent.graph import CHECKPOINT_FILE, EMPTY_STATE, build_graph, run_config, sqlite_checkpointer
+from agent.groups import Audience
+from agent.offers import is_expired, offer_for, offer_text
 from agent.sending import _now, close_log, saved_results
+from agent.templates import copy_for_run
 from database import SessionLocal
 from models import AgentRun
 
@@ -153,13 +157,25 @@ def _another_is_active() -> RunConflict:
                        else "Another run is still working. Try again soon.")
 
 
-def _make_active(run_id: str, started_by: str) -> None:
+def make_plan(template_id: int, audience: Audience) -> dict:
+    """The first state of a new run, with its own copy of the template."""
+    return {**EMPTY_STATE, "template": copy_for_run(template_id), "audience": audience}
+
+
+def first_input(run_id: str) -> dict:
+    """What a run starts with, also when it stopped before its first step was saved."""
+    row = _find(run_id)
+    return json.loads(row.plan) if row and row.plan else EMPTY_STATE
+
+
+def _make_active(run_id: str, started_by: str, plan: dict | None = None) -> None:
     """Save the run as the active one. Call it only while holding the lock."""
     other = _active_run()
     if other:  # a crash may have come between its last step and _release
         _release_if_finished(other)
     with SessionLocal() as db:
-        db.add(AgentRun(run_id=run_id, started_by=started_by, started_at=_now(), active=1))
+        db.add(AgentRun(run_id=run_id, started_by=started_by, started_at=_now(), active=1,
+                        plan=json.dumps(plan) if plan else None))
         try:
             db.commit()
         except IntegrityError:
@@ -195,14 +211,15 @@ def _launch(run_id: str, run_input, lock: sqlite3.Connection) -> threading.Threa
     return thread
 
 
-def start_run(started_by: str) -> dict:
+def start_run(started_by: str, template_id: int, audience: Audience) -> dict:
+    plan = make_plan(template_id, audience)
     run_id = uuid.uuid4().hex[:12]
     lock = _try_lock()
     if lock is None:
         raise _another_is_active()
     try:
-        _make_active(run_id, started_by)
-        _launch(run_id, EMPTY_STATE, lock)
+        _make_active(run_id, started_by, plan)
+        _launch(run_id, plan, lock)
     except BaseException:
         lock.close()
         raise
@@ -220,7 +237,7 @@ def continue_run(run_id: str) -> dict:
         if status != "stopped":
             raise RunConflict(f"Only a stopped run can be continued, this one is {status}")
         # None means: go on from the last saved step
-        _launch(run_id, None if snapshot.values else EMPTY_STATE, lock)
+        _launch(run_id, None if snapshot.values else first_input(run_id), lock)
     except BaseException:
         lock.close()
         raise
@@ -246,6 +263,8 @@ def answer_draft(run_id: str, customer_id: int, reply: dict, decided_by: str) ->
             raise RunConflict(f"The current draft is for customer {question['customer_id']}, not {customer_id}")
         if reply["action"] == "approve" and question["problems"]:
             raise BadAnswer("This draft has problems and cannot be approved. Edit or reject it.")
+        if reply["action"] == "approve" and is_expired(question.get("valid_until")):
+            raise BadAnswer("The offer has expired, so this draft cannot be approved. Reject it or cancel the run.")
         thread = _launch(run_id, Command(resume={**reply, "decided_by": decided_by}), lock)
     except BaseException:
         lock.close()
@@ -274,7 +293,7 @@ def cancel_run(run_id: str, cancelled_by: str) -> dict:
 # --- The terminal ---
 
 @contextmanager
-def open_in_terminal(run_id: str, resume: bool):
+def open_in_terminal(run_id: str, resume: bool, plan: dict | None = None):
     """For run_agent.py. The terminal has the lock until it quits, so nobody else can answer meanwhile."""
     lock = _try_lock()
     if lock is None:
@@ -290,7 +309,7 @@ def open_in_terminal(run_id: str, resume: bool):
             if row is None and status != "finished":  # saved before the terminal used agent_runs
                 _make_active(run_id, "terminal")
         else:
-            _make_active(run_id, "terminal")
+            _make_active(run_id, "terminal", plan)
         # Always free here, because only the holder of the work lock takes it
         terminal = _try_lock(TERMINAL_LOCK)
         try:
@@ -306,12 +325,15 @@ def open_in_terminal(run_id: str, resume: bool):
 # --- What the API shows ---
 
 def _basics(row: AgentRun, status: str, values: dict) -> dict:
+    # At the very start only the row has the plan
+    template = (values or (json.loads(row.plan) if row.plan else {})).get("template")
     return {
         "run_id": row.run_id,
         "status": status,
         "started_at": row.started_at,
         "started_by": row.started_by,
         "cancelled_by": row.cancelled_by,
+        "template_name": template["name"] if template else None,  # None: from before there were templates
         # Only the active run can be working, so the terminal lock is about this run
         "open_in_terminal": status == "working" and _is_locked(TERMINAL_LOCK),
         "draft_count": len(values.get("drafts", [])),
@@ -344,12 +366,16 @@ def get_run(run_id: str) -> dict:
     decisions = by_customer(values.get("decisions", []))
     # A cancelled run never finished its own list of results, the log has all of them
     results = by_customer(saved_results(run_id) if status == "cancelled" else values.get("results", []))
+    plan = values or first_input(run_id)
+    template = plan.get("template")
+    valid_until = template["valid_until"] if template else None
     drafts = []
     for d in values.get("drafts", []):
         number = d["customer_id"]
         decision, result = decisions.get(number, {}), results.get(number, {})
         drafts.append({
             **customers[number],
+            "offer": offer_text(offer_for(template, customers[number].get("group"))),
             "subject": d["subject"], "message": d["message"], "body": d["body"], "source": d["source"],
             "problems": problems.get(number, {}).get("problems", []),
             "decision": decision.get("decision"),
@@ -359,4 +385,6 @@ def get_run(run_id: str) -> dict:
             "email_reason": result.get("reason") or None,
         })
     current = snapshot.interrupts[0].value["customer_id"] if status == "waiting" else None
-    return {**_basics(row, status, values), "current_customer_id": current, "drafts": drafts}
+    return {**_basics(row, status, values), "current_customer_id": current, "drafts": drafts,
+            "occasion": template["occasion"] if template else None, "audience": plan.get("audience", "all"),
+            "valid_until": valid_until, "offer_expired": is_expired(valid_until)}

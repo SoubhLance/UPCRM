@@ -46,6 +46,9 @@ const STATUSES: Record<string, { style: string; icon: LucideIcon }> = {
   skipped: DRAFT,
   refused: ERROR,
   unknown: WARNING,
+  // Offer templates
+  archived: DRAFT,
+  expired: WARNING,
   // Risk
   high: ERROR,
   medium: WARNING,

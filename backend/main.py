@@ -8,7 +8,7 @@ from config import allowed_origins, docs_enabled
 from database import engine
 from dependencies import get_current_user
 from models import Base
-from routers import analytics, auth, campaigns, chat, customers, orders, receipt, winback
+from routers import analytics, auth, campaigns, chat, customers, offer_templates, orders, receipt, winback
 from services.privacy import HideQueryString
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s [%(name)s] %(message)s")
@@ -41,7 +41,7 @@ app.add_middleware(
 app.include_router(auth.router)
 
 # Everything else needs a login. New routers belong in this list.
-for module in (chat, customers, orders, campaigns, receipt, analytics, winback):
+for module in (chat, customers, orders, campaigns, receipt, analytics, winback, offer_templates):
     app.include_router(module.router, dependencies=[Depends(get_current_user)])
 
 @app.get("/")

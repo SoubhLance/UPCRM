@@ -6,7 +6,10 @@ which sends nothing while DRY_RUN is on.
 
 Run from any folder:
     python backend/agent/run_agent.py                   a new run, prints its run ID
+    python backend/agent/run_agent.py --template "Christmas special" --audience critical
     python backend/agent/run_agent.py --resume RUN_ID   go on with a paused run
+
+Without --template a new run uses "Win back", and without --audience it chooses from everyone.
 
 The run pauses at every draft and waits for approve, reject or edit. Type q to stop:
 the run is saved and can be resumed later, without writing the drafts again.
@@ -26,8 +29,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from langgraph.types import Command  # noqa: E402
 
 from agent import runs  # noqa: E402
-from agent.graph import EMPTY_STATE, build_graph, run_config, sqlite_checkpointer  # noqa: E402
+from agent.graph import build_graph, run_config, sqlite_checkpointer  # noqa: E402
+from agent.groups import AUDIENCES, GROUPS  # noqa: E402
+from agent.offers import is_expired, offer_text  # noqa: E402
 from agent.tables import prepare_tables  # noqa: E402
+from agent.templates import TemplateConflict, TemplateNotFound, find_template  # noqa: E402
+
+DEFAULT_TEMPLATE = "Win back"
 
 
 def show_rejected(state, problems):
@@ -70,11 +78,22 @@ def run_until_pause(graph, run_input, config):
                     print("  CHECK the test mailbox: this email may or may not have gone out.")
 
 
+def show_plan(plan):
+    template = plan["template"]
+    print(f'Template: {template["name"]}, occasion: {template["occasion"]}, audience: {plan["audience"]}')
+    for group in GROUPS:
+        print(f'  {group}: {offer_text(template["offers"][group])}')
+    print(f'Valid until: {template["valid_until"] or "no last day"}\n')
+
+
 def show_question(q, number, total):
     print(
         f"\n=== Draft {number} of {total}: customer {q['customer_id']}, {q['buyer_type']}, "
         f"{q['orders']} order(s), {q['days_quiet']} days quiet ==="
     )
+    if q.get("group"):  # runs from before templates do not have it
+        print(f"Group: {q['group']}. Offer: {q['offer']}"
+              + (f", valid until {q['valid_until']}" if q["valid_until"] else ""))
     print(f"Problems: {'; '.join(q['problems']) or 'none'}")
     print(f"Subject: {q['subject']}\n\n{q['body']}\n")
 
@@ -94,6 +113,9 @@ def ask(q):
                 print(
                     "This draft has problems and cannot be approved. Edit or reject it."
                 )
+                continue
+            if is_expired(q.get("valid_until")):
+                print("The offer has expired, so this draft cannot be approved. Reject it.")
                 continue
             return {"action": "approve"}
         if choice == "r":
@@ -156,14 +178,23 @@ def main():
     sys.stdout.reconfigure(errors="replace")  # an emoji must not crash an old terminal
     parser = argparse.ArgumentParser(description="Win-back agent")
     parser.add_argument("--resume", metavar="RUN_ID", help="go on with a paused run")
+    parser.add_argument("--template", help=f'name or ID of the offer template, "{DEFAULT_TEMPLATE}" if not given')
+    parser.add_argument("--audience", choices=AUDIENCES, help="who to choose from, everyone if not given")
     args = parser.parse_args()
+    if args.resume and (args.template or args.audience):
+        parser.error("a paused run keeps its own template and audience")
 
     prepare_tables()  # the backend may not have started since the last update
     run_id = args.resume or uuid.uuid4().hex[:12]
     try:
-        with runs.open_in_terminal(run_id, resume=bool(args.resume)):
+        plan = None
+        if not args.resume:
+            plan = runs.make_plan(find_template(args.template or DEFAULT_TEMPLATE), args.audience or "all")
+        with runs.open_in_terminal(run_id, resume=bool(args.resume), plan=plan):
+            if plan:
+                show_plan(plan)
             work(run_id)
-    except (runs.RunNotFound, runs.RunConflict) as error:
+    except (runs.RunNotFound, runs.RunConflict, TemplateNotFound, TemplateConflict) as error:
         sys.exit(str(error))
 
 
@@ -177,7 +208,7 @@ def work(run_id):
             )
         else:
             print(f"Run ID: {run_id}")
-            run_until_pause(graph, EMPTY_STATE, config)
+            run_until_pause(graph, runs.first_input(run_id), config)
 
         if drive(graph, config, ask):
             print(f"\nRun {run_id} is finished.")

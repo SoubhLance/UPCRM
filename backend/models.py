@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Float, DateTime, ForeignKey, Text, Boolean, UniqueConstraint
+from sqlalchemy import Column, Integer, String, Float, Date, DateTime, ForeignKey, Text, Boolean, UniqueConstraint
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from database import Base
@@ -136,3 +136,18 @@ class AgentRun(Base):
     # itself refuses a second active run.
     active = Column(Integer, nullable=True, unique=True)
     cancelled_by = Column(String(40), nullable=True)  # an admin ID, empty if it was not cancelled
+    # JSON: the run's own copy of the template, and the audience. Empty for runs from before templates.
+    plan = Column(Text, nullable=True)
+
+
+class OfferTemplate(Base):
+    """What a win-back run offers to each group. A run copies it, so an edit never changes a started run."""
+    __tablename__ = "offer_templates"
+
+    template_id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(60), nullable=False, unique=True)
+    occasion = Column(String(60), nullable=False)
+    theme_note = Column(String(300), nullable=False, default="")  # for the LLM, never an offer
+    offers = Column(Text, nullable=False)  # JSON of agent.offers.GroupOffers
+    valid_until = Column(Date, nullable=True)  # the last day, empty if there is none
+    archived = Column(Boolean, nullable=False, default=False)

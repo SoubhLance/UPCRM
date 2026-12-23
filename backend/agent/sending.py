@@ -6,9 +6,10 @@ table, the logs or the terminal.
 import logging
 from datetime import datetime, timedelta, timezone
 
-from agent.checks import check_draft
+from agent.checks import check_email
 from agent.drafting import PLACEHOLDER
-from agent.state import Decision, Draft, PickedCustomer, SendResult, WinBackState
+from agent.offers import is_expired
+from agent.state import Decision, Draft, PickedCustomer, SendResult, TemplateCopy, WinBackState
 from agent.tables import prepare_tables
 from config import env_list
 from database import SessionLocal
@@ -110,7 +111,7 @@ def close_log(run_id: str, state: WinBackState) -> None:
 
 
 def deliver(run_id: str, decision: Decision, customer: PickedCustomer, draft: Draft,
-            problems: list[str], slot: int) -> SendResult:
+            problems: list[str], slot: int, template: TemplateCopy | None = None) -> SendResult:
     """Send one email, or say why not. slot is this customer's place among the approved ones."""
     number = customer["customer_id"]
 
@@ -137,11 +138,14 @@ def deliver(run_id: str, decision: Decision, customer: PickedCustomer, draft: Dr
         return result("rejected", "rejected by the reviewer")
 
     # Check again right before sending
-    found = problems or check_draft(draft["subject"], draft["message"], customer["buyer_type"],
-                                    customer["days_quiet"], body=draft["body"])
-    if found:
+    if problems or check_email(draft, customer, template):
         save("skipped", "the draft has problems")
         return result("skipped", "the draft has problems")
+
+    # It was approved in time, but the run went on after the last valid day
+    if template and is_expired(template["valid_until"]):
+        save("skipped", "the offer has expired")
+        return result("skipped", "the offer has expired")
 
     addresses = test_addresses()
     if slot >= len(addresses):

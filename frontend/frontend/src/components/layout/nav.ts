@@ -6,6 +6,7 @@ import {
   Megaphone,
   Settings,
   Sparkles,
+  TicketPercent,
   Upload,
   Users,
   UserRoundSearch,
@@ -22,6 +23,7 @@ interface NavItem {
     | "/at-risk"
     | "/campaigns"
     | "/email-approval"
+    | "/offers"
     | "/copilot"
     | "/upload"
     | "/database"
@@ -53,6 +55,7 @@ export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
     items: [
       { to: "/campaigns", label: "Campaigns", icon: Megaphone },
       { to: "/email-approval", label: "Email approval", icon: MailCheck, adminOnly: true },
+      { to: "/offers", label: "Offer templates", icon: TicketPercent, adminOnly: true },
       { to: "/copilot", label: "AI copilot", icon: Sparkles, adminOnly: true },
     ],
   },

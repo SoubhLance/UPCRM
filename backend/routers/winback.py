@@ -3,7 +3,7 @@
 No route can change DRY_RUN: it is only read from .env.
 """
 import logging
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Literal, Optional, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -15,9 +15,11 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from agent import runs
 from agent.at_risk import at_risk_customers
+from agent.groups import Audience, Group
 from agent.nodes import REASON_LENGTH
 from agent.sending import test_addresses
 from agent.state import BuyerType
+from agent.templates import TemplateConflict, TemplateNotFound
 from config import dry_run
 from dependencies import require_admin
 from services.auth_service import User
@@ -76,6 +78,7 @@ class RunBasics(BaseModel):
     started_at: datetime  # UTC
     started_by: str  # an admin ID or "terminal"
     cancelled_by: Optional[str] = None
+    template_name: Optional[str] = None  # empty for runs from before there were templates
     open_in_terminal: bool  # true only while the terminal holds the run
     draft_count: int
     decided_count: int
@@ -88,6 +91,8 @@ class RunList(WithDryRun):
 
 class RunDraft(BaseModel):
     customer_id: int
+    group: Optional[Group] = None  # empty for runs from before there were templates
+    offer: str  # in words, for example "30% off"
     days_quiet: int
     orders: int
     buyer_type: BuyerType
@@ -111,7 +116,16 @@ class RunDetail(RunBasics, WithDryRun):
     # Only the number, never an address. Approved emails after this many are skipped.
     test_address_count: int = Field(default_factory=_test_address_count)
     current_customer_id: Optional[int] = None  # the draft that needs an answer now
+    occasion: Optional[str] = None
+    audience: Audience
+    valid_until: Optional[date] = None  # the last day of the offer
+    offer_expired: bool  # true: nothing can be approved or sent any more
     drafts: list[RunDraft]
+
+
+class NewRun(BaseModel):
+    template_id: int
+    audience: Audience = "all"
 
 
 class Approve(BaseModel):
@@ -146,9 +160,9 @@ def _call(action, *args) -> dict:
     """Run it, and turn its errors into HTTP errors."""
     try:
         return action(*args)
-    except runs.RunNotFound as error:
+    except (runs.RunNotFound, TemplateNotFound) as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error))
-    except runs.RunConflict as error:
+    except (runs.RunConflict, TemplateConflict) as error:
         raise HTTPException(status.HTTP_409_CONFLICT, str(error))
     except runs.BadAnswer as error:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(error))
@@ -170,9 +184,9 @@ def get_at_risk(
 
 
 @router.post("/runs", response_model=RunDetail, status_code=status.HTTP_202_ACCEPTED)
-def start_run(admin: User = Depends(require_admin)):
+def start_run(body: NewRun, admin: User = Depends(require_admin)):
     """Start a run. The drafts are written in the background: ask for the run until it is "waiting"."""
-    return _call(runs.start_run, runs.admin_id(admin.email))
+    return _call(runs.start_run, runs.admin_id(admin.email), body.template_id, body.audience)
 
 
 @router.get("/runs", response_model=RunList)

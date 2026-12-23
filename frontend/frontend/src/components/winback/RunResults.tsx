@@ -5,6 +5,7 @@ import DataTable, { type Column } from "@/components/DataTable";
 import Notice from "@/components/Notice";
 import Panel from "@/components/Panel";
 import { formatNumber, humanize } from "@/lib/format";
+import { groupLabel } from "@/lib/winback";
 import type { AgentDraft, AgentRunDetail } from "@/types";
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -15,7 +16,22 @@ const COLUMNS: Column<AgentDraft>[] = [
     cell: (d) => (
       <>
         <span className="font-medium">{d.customer_id}</span>
-        <span className="block text-xs text-muted-foreground">{humanize(d.buyer_type)}</span>
+        <span className="block text-xs text-muted-foreground">
+          {humanize(d.buyer_type)}
+          <span className="sm:hidden">, {d.offer}</span>
+        </span>
+      </>
+    ),
+  },
+  {
+    header: "Offer",
+    from: "sm",
+    cell: (d) => (
+      <>
+        {sentence(d.offer)}
+        {d.group && (
+          <span className="block text-xs text-muted-foreground">Group: {groupLabel(d.group)}</span>
+        )}
       </>
     ),
   },
@@ -125,7 +141,7 @@ export default function RunResults({ run }: { run: AgentRunDetail }) {
             description:
               run.status === "cancelled"
                 ? "The run was cancelled before the drafts were ready."
-                : "There was nobody to write to. Customers emailed in the last 30 days are left out.",
+                : "There was nobody to write to. Customers emailed in the last 30 days are left out, and the audience can be empty.",
           }}
         />
       </section>

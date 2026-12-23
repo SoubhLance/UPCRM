@@ -17,10 +17,13 @@ from langgraph.types import Command
 import agent
 from agent import drafting, nodes
 from agent.checks import check_draft
-from agent.drafting import OFFER_LINE, OPT_OUT_LINE, build_body
+from agent.drafting import OPT_OUT_LINE, build_body
 from agent.graph import build_graph, sqlite_checkpointer
+from agent.offers import OLD_OFFER, offer_line
 from services import ai_agent
 
+OFFER_LINE = offer_line(OLD_OFFER)
+# Without a template: like a run from before there were templates
 EMPTY = {"customers": [], "drafts": [], "problems": [], "decisions": [], "results": []}
 CONFIG = {"configurable": {"thread_id": "test"}, "recursion_limit": 100}
 
@@ -57,15 +60,18 @@ def shop(tmp_path, monkeypatch):
 def test_pick_takes_the_top_5_in_order(shop):
     customers = run()["customers"]
     assert [c["customer_id"] for c in customers] == [106, 105, 104, 103, 102]
-    assert customers[0] == {"customer_id": 106, "days_quiet": 60, "orders": 6, "buyer_type": "regular"}
-    assert customers[1] == {"customer_id": 105, "days_quiet": 50, "orders": 1, "buyer_type": "one_time"}
+    assert customers[0] == {"customer_id": 106, "days_quiet": 60, "orders": 6, "buyer_type": "regular",
+                            "group": "high"}
+    assert customers[1] == {"customer_id": 105, "days_quiet": 50, "orders": 1, "buyer_type": "one_time",
+                            "group": "high"}
+    assert [c["group"] for c in customers[2:]] == ["other"] * 3
 
 
 def test_pick_changes_only_customers_and_keeps_plain_values(shop):
     changes = nodes.pick(EMPTY)
     assert set(changes) == {"customers"}
     for customer in changes["customers"]:
-        assert set(customer) == {"customer_id", "days_quiet", "orders", "buyer_type"}
+        assert set(customer) == {"customer_id", "days_quiet", "orders", "buyer_type", "group"}
     json.dumps(changes)  # numpy numbers would fail here
 
 
@@ -90,7 +96,7 @@ def test_tracing_stays_off_even_if_env_turns_it_on(monkeypatch):
 
 GOOD = {
     "subject": "Nice to see you again",
-    "message": "It has been a while and we would like to see you again. Thank you for shopping with us.",
+    "message": "It is always nice to see you and we would like to see you again. Thank you for shopping with us.",
 }
 GOOD_BODY = build_body(GOOD["message"])
 
@@ -212,7 +218,7 @@ def test_check_looks_at_the_subject_and_short_text():
 
 @pytest.mark.parametrize("word", ["loyal", "loyalty", "regular", "VIP", "valued member"])
 def test_words_only_for_regular_buyers(word):
-    message = GOOD["message"].replace("It has", f"As a {word} customer, it has")
+    message = GOOD["message"].replace("It is", f"As a {word} customer, it is")
     assert check_draft(GOOD["subject"], message, "regular", 281) == []
     for kind in ("one_time", "occasional"):
         assert word in check_draft(GOOD["subject"], message, kind, 281)[0]
@@ -482,7 +488,7 @@ def test_draft_with_problems_is_checked_again_before_sending(shop, llm, mail, mo
     graph = build_graph(InMemorySaver())
     run(graph)
     # The approved draft changes before it is sent: the check right before sending catches it
-    monkeypatch.setattr(sending, "check_draft", lambda *args, **kwargs: ["a problem"])
+    monkeypatch.setattr(sending, "check_email", lambda *args, **kwargs: ["a problem"])
     values = decide(graph, "a", "a", "a", "a", "a")
     assert mail.sent == [] and {r["status"] for r in values["results"]} == {"skipped"}
 

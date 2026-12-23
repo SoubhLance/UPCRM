@@ -28,6 +28,9 @@ export function apiErrorMessage(err: unknown, fallback: string): string {
     if (!err.response) return "The server does not answer. Check that the backend is running.";
     const detail = err.response.data?.detail;
     if (typeof detail === "string") return detail;
+    // A field that is not allowed, for example "Value error, The name is missing"
+    const first = Array.isArray(detail) ? detail[0] : undefined;
+    if (typeof first?.msg === "string") return first.msg.replace(/^Value error, /, "");
   }
   return fallback;
 }

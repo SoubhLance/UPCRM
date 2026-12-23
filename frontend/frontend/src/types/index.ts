@@ -132,6 +132,40 @@ export interface AtRiskPage {
   customers: AtRiskCustomer[];
 }
 
+/** Decided by the backend: critical is high risk and over 180 days quiet, high is other high risk. */
+export type OfferGroup = "critical" | "high" | "other";
+export type Audience = "all" | OfferGroup;
+
+export type Offer =
+  | { type: "percent"; percent: number }
+  | { type: "free_delivery"; above: number }
+  | { type: "money_off"; amount: number; above: number };
+
+/** What an admin fills in. */
+export interface TemplateFields {
+  name: string;
+  /** The occasion and the theme note go to the AI, the offers never do. */
+  occasion: string;
+  theme_note: string;
+  offers: Record<OfferGroup, Offer>;
+  /** A day like "2026-12-25". */
+  valid_until: string | null;
+}
+
+export interface OfferTemplate extends TemplateFields {
+  template_id: number;
+  /** The offers in words, for example "30% off". */
+  offer_texts: Record<OfferGroup, string>;
+  expired: boolean;
+  archived: boolean;
+}
+
+export interface OfferTemplateList {
+  dry_run: boolean;
+  max_percent_off: number;
+  templates: OfferTemplate[];
+}
+
 export interface AgentRun {
   run_id: string;
   /** stopped: steps are left, but nothing is running them, for example after a restart. */
@@ -140,6 +174,8 @@ export interface AgentRun {
   /** An admin ID or "terminal". */
   started_by: string;
   cancelled_by: string | null;
+  /** Empty for runs from before there were templates. */
+  template_name: string | null;
   /** True only while the terminal holds the run. */
   open_in_terminal: boolean;
   draft_count: number;
@@ -157,6 +193,10 @@ export interface AgentDraft {
   days_quiet: number;
   orders: number;
   buyer_type: BuyerType;
+  /** Empty for runs from before there were templates. */
+  group: OfferGroup | null;
+  /** In words, for example "30% off". */
+  offer: string;
   subject: string;
   message: string;
   /** The whole email. It has {{first_name}}, never a real name. */
@@ -174,6 +214,11 @@ export interface AgentRunDetail extends AgentRun {
   test_address_count: number;
   /** The draft that needs an answer now. */
   current_customer_id: number | null;
+  occasion: string | null;
+  audience: Audience;
+  valid_until: string | null;
+  /** The last valid day is over: nothing can be approved or sent any more. */
+  offer_expired: boolean;
   drafts: AgentDraft[];
 }
 
