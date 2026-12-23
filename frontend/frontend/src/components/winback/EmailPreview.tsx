@@ -1,4 +1,6 @@
 import { Fragment } from "react";
+import type { AgentDraft } from "@/types";
+import { Marked } from "./Marked";
 
 const PLACEHOLDER = "{{first_name}}";
 
@@ -16,18 +18,29 @@ function WithNameTag({ text }: { text: string }) {
   ));
 }
 
-/** The full email as the customer will see it. */
-export default function EmailPreview({ subject, body }: { subject: string; body: string }) {
+/** The full email as the customer will see it, with the problem words marked. */
+export default function EmailPreview({ draft }: { draft: AgentDraft }) {
+  const { subject, message, body, issues } = draft;
+  // The code puts the message into the body, so everything around it is fixed
+  const start = body.indexOf(message);
   return (
     <article aria-label="Email" className="overflow-hidden rounded-xl border bg-background">
       <p className="border-b px-4 py-3 break-words sm:px-5">
         <span className="mr-2 text-sm text-muted-foreground">Subject</span>
         <span className="font-semibold">
-          <WithNameTag text={subject} />
+          <Marked field="subject" text={subject} issues={issues} />
         </span>
       </p>
       <div className="max-w-prose px-4 py-5 leading-relaxed break-words whitespace-pre-line sm:px-5">
-        <WithNameTag text={body} />
+        {start < 0 ? (
+          <WithNameTag text={body} />
+        ) : (
+          <>
+            <WithNameTag text={body.slice(0, start)} />
+            <Marked field="message" text={message} issues={issues} />
+            <WithNameTag text={body.slice(start + message.length)} />
+          </>
+        )}
       </div>
     </article>
   );

@@ -2,10 +2,11 @@
 
 The rules are strict on purpose: a wrong rejection costs one redraft, a wrong pass could reach a customer.
 The problem texts go back to the LLM for the redraft, so they must not contain customer details,
-and they must not say what this customer's offer is.
+and they must not say what this customer's offer is. agent/explain.py says the same to a person.
 """
 import re
 import unicodedata
+from typing import Literal, NamedTuple
 
 from agent.drafting import OPT_OUT_LINE, PLACEHOLDER, build_body, gets_greeting
 from agent.offers import OLD_OFFER, offer_for, offer_line, offer_text, valid_line
@@ -14,6 +15,14 @@ from agent.state import BuyerType, Draft, PickedCustomer, TemplateCopy
 SUBJECT_LENGTH = (5, 80)  # characters
 MESSAGE_LENGTH = (40, 400)
 MESSAGE_SENTENCES = (2, 3)
+
+
+class Issue(NamedTuple):
+    """One rule that a draft breaks."""
+    kind: str  # the rule, agent/explain.py has a simple text for each
+    problem: str  # for the LLM and the log
+    words: tuple[str, ...] = ()  # the words that break it, as they are in the text
+    where: Literal["both", "subject", "message"] = "both"
 
 
 def _words(*patterns: str) -> re.Pattern:
@@ -58,6 +67,13 @@ TIME_LEFT = _words(  # "only 2 days left"
 DAYS_IN_WORDS = _words(rf"\b{NUMBER}(?:[\s-]+(?:and|one|{NUMBER}))*[\s-]+days\b")
 EMAIL = _words(r"\S+@\S+")
 LINK = _words(r"https?:", r"www\.", r"\b[a-z0-9-]+\.[a-z]{2,}\b")
+# "a good week.hello" is a missing space and "shop.com" is a link. Both are refused, only the
+# explanation is different. So an ending that is not in this list is no way around the rule.
+LINK_ENDINGS = set(
+    "com net org edu gov info biz app dev shop store online site website web link page blog xyz club live news "
+    "top tech cloud space email world today life sale deals gift promo click agency company digital media "
+    "studio group global market boutique fashion".split()
+)
 PHONE = _words(r"(?:\d[\s().-]*){7,}")
 ONLY_FOR_REGULAR = _words(r"\b(?:loyal|regular)\w*", r"\bv\.?i\.?p\b", r"\bvalued members?\b")
 
@@ -122,6 +138,25 @@ def _found(pattern: re.Pattern, text: str) -> list[str]:
     return [match.group() for match in pattern.finditer(text)]
 
 
+def _is_missing_space(link: str) -> bool:
+    """Not for a two-letter ending such as "it" or "us", because those are countries too. "week.We" is fine."""
+    ending = link.rpartition(".")[2]
+    if len(ending) == 2:
+        return ending[0].isupper() and ending[1].islower()
+    return ending.lower() not in LINK_ENDINGS
+
+
+def _links(text: str) -> tuple[list[str], list[str]]:
+    """(links, places where only the space after a full stop is missing)."""
+    links, no_space = [], []
+    for match in LINK.finditer(text):
+        found, after = match.group(), text[match.end():match.end() + 2]
+        # "http:", "www." and anything that goes on like an address, such as "a.hello/x" or "a.hello.uk"
+        address = "." not in found.strip(".") or re.match(r"[/:?#@]|\.\w", after) or text[:match.start()].endswith(("/", "."))
+        (no_space if not address and _is_missing_space(found) else links).append(found)
+    return links, no_space
+
+
 def _false_times(text: str) -> list[str]:
     """Claims about recent orders. What is only about missing the customer is taken out first."""
     return _found(FALSE_TIME, MISSED_LATELY.sub(lambda m: re.sub(r"\b(?:lately|recently)\b", "", m.group(), flags=re.I), text))
@@ -143,8 +178,12 @@ def _own_offer(offer: dict) -> re.Pattern:
 
 
 def check_email(draft: Draft, customer: PickedCustomer, template: TemplateCopy | None) -> list[str]:
-    """check_draft with this customer's own offer. template is the copy in the run's state."""
-    return check_draft(
+    """check_draft with this customer's own offer. template is this customer's copy in the run's state."""
+    return [issue.problem for issue in email_issues(draft, customer, template)]
+
+
+def email_issues(draft: Draft, customer: PickedCustomer, template: TemplateCopy | None) -> list[Issue]:
+    return find_issues(
         draft["subject"], draft["message"], customer["buyer_type"], customer["days_quiet"], body=draft["body"],
         offer=offer_for(template, customer.get("group")), valid_until=template["valid_until"] if template else None,
         # Drafts from before templates were written with other rules
@@ -156,14 +195,24 @@ def check_draft(
     subject: str, message: str, buyer_type: BuyerType, days_quiet: int, body: str | None = None,
     offer: dict = OLD_OFFER, valid_until: str | None = None, hello: bool = False,
 ) -> list[str]:
-    """Return the problems in plain words. An empty list means the draft is fine.
+    """Return the problems in plain words. An empty list means the draft is fine. See find_issues."""
+    return [issue.problem for issue in find_issues(subject, message, buyer_type, days_quiet, body, offer, valid_until, hello)]
 
+
+def find_issues(
+    subject: str, message: str, buyer_type: BuyerType, days_quiet: int, body: str | None = None,
+    offer: dict = OLD_OFFER, valid_until: str | None = None, hello: bool = False,
+) -> list[Issue]:
+    """
     message is the part the LLM (or a person) wrote. body is the whole email, built from it if not given.
     offer is the only one allowed. hello: this customer gets a greeting, not a win-back email.
     """
     if body is None:
         body = build_body(message, offer, valid_until)
-    problems = []
+    issues: list[Issue] = []
+
+    def add(kind: str, problem: str, words=(), where="both") -> None:
+        issues.append(Issue(kind, problem, tuple(words), where))
 
     # NFKC turns look-alike characters into normal ones, such as a wide percent sign.
     # One space everywhere, so a line break cannot hide a phrase.
@@ -180,76 +229,82 @@ def check_draft(
         rest = rest.replace(clean(line), " ", 1)
 
     if PLACEHOLDER not in body:
-        problems.append(f"{PLACEHOLDER} is missing from the body")
-    if re.search(r"[{}\[\]<>]", text.replace(PLACEHOLDER, "")):
-        problems.append("there is another placeholder or bracket")
+        add("fixed", f"{PLACEHOLDER} is missing from the body")
+    if brackets := re.findall(r"[{}\[\]<>]", text.replace(PLACEHOLDER, "")):
+        add("bracket", "there is another placeholder or bracket", brackets)
 
     own = _own_offer(offer)
     not_own = own.sub(" ", rest)
     if offers := _found(PERCENT, not_own) + _found(OTHER_OFFER, not_own):
-        problems.append(f"an offer other than the right one: {', '.join(offers)}")
+        add("offer", f"an offer other than the right one: {', '.join(offers)}", offers)
     if clean(offer_line(offer)) not in clean(body) and not own.search(clean(body)):
-        problems.append("the body does not say the right offer")
+        add("fixed", "the body does not say the right offer")
     # Do not repeat the customer's number of days, because this text goes to the LLM
-    pressure = [p if str(days_quiet) not in p else "a number of days" for p in _found(PRESSURE, rest) + _found(TIME_LEFT, rest)]
-    if pressure:
-        problems.append(f"deadline, date or pressure: {', '.join(pressure)}")
+    if pressure := _found(PRESSURE, rest) + _found(TIME_LEFT, rest):
+        told = [p if str(days_quiet) not in p else "a number of days" for p in pressure]
+        add("pressure", f"deadline, date or pressure: {', '.join(told)}", pressure)
 
     # A number in the offer or in the last valid day is not a number of days
-    if re.search(rf"(?<![\d.,]){days_quiet}(?!\d|\s*%)", rest) or DAYS_IN_WORDS.search(rest):
-        problems.append("the exact number of days since the last order is mentioned")
+    if days := _found(re.compile(rf"(?<![\d.,]){days_quiet}(?!\d|\s*%)"), rest) + _found(DAYS_IN_WORDS, rest):
+        add("days", "the exact number of days since the last order is mentioned", days)
 
-    if EMAIL.search(text):
-        problems.append("there is an email address")
-    if LINK.search(EMAIL.sub("", text)):
-        problems.append("there is a link")
-    if PHONE.search(rest):
-        problems.append("there is a phone number")
+    if addresses := _found(EMAIL, text):
+        add("email", "there is an email address", addresses)
+    links, no_space = _links(EMAIL.sub("", text))
+    if links:
+        add("link", "there is a link", links)
+    if no_space:
+        add("space", f"a space is missing after the full stop: {', '.join(no_space)}", no_space)
+    if phones := _found(PHONE, rest):
+        add("phone", "there is a phone number", phones)
 
     if buyer_type != "regular" and (words := _found(ONLY_FOR_REGULAR, text)):
-        problems.append(f"words that do not fit this buyer: {', '.join(words)}")
+        add("regular", f"words that do not fit this buyer: {', '.join(words)}", words)
 
     if "\n" in subject or "\r" in subject:
-        problems.append("the subject has more than one line")
+        add("line", "the subject has more than one line")
     for name, value, (low, high) in (("subject", subject, SUBJECT_LENGTH), ("message", message, MESSAGE_LENGTH)):
         if not low <= len(value.strip()) <= high:
-            problems.append(f"the {name} has {len(value.strip())} characters, allowed is {low} to {high}")
+            add("length", f"the {name} has {len(value.strip())} characters, allowed is {low} to {high}", where=name)
 
     if words := _false_times(clean(subject)):
-        problems.append(f"a false claim about recent orders in the subject: {', '.join(words)}")
+        add("recent", f"a false claim about recent orders in the subject: {', '.join(words)}", words, "subject")
 
     if hello and (words := _found(ABSENCE, clean(f"{subject}\n{message}"))):
-        problems.append(f"this customer ordered not long ago, so no words about missing them: {', '.join(words)}")
+        add("absence", f"this customer ordered not long ago, so no words about missing them: {', '.join(words)}", words)
 
     # The fixed lines come from the code, once each
     for name, line in fixed:
         if body.count(line) != 1:
-            problems.append(f"the {name} line must appear exactly once, found {body.count(line)}")
+            add("fixed", f"the {name} line must appear exactly once, found {body.count(line)}", [clean(line)], "message")
 
-    problems += check_message(message)
-    return problems
+    return issues + _message_issues(message)
 
 
-def check_message(message: str) -> list[str]:
+def _message_issues(message: str) -> list[Issue]:
     """Rules for the part the LLM writes: only the feeling, no facts."""
     text = " ".join(unicodedata.normalize("NFKC", message).split())
-    problems = []
+    issues: list[Issue] = []
+
+    def add(kind: str, problem: str, words=()) -> None:
+        issues.append(Issue(kind, problem, tuple(words), "message"))
+
     sentences = re.findall(r"[^.!?]+[.!?]+", text)
     low, high = MESSAGE_SENTENCES
     if not low <= len(sentences) <= high or not text.endswith((".", "!", "?")):
-        problems.append(f"the message must be {low} or {high} full sentences, found {len(sentences)}")
+        add("sentences", f"the message must be {low} or {high} full sentences, found {len(sentences)}")
     if "{" in text or "}" in text:
-        problems.append("the message has a placeholder, the code adds the greeting")
+        add("bracket", "the message has a placeholder, the code adds the greeting", re.findall("[{}]", text))
     if words := _false_times(text):
-        problems.append(f"a false claim about recent orders: {', '.join(words)}")
-    for pattern, what in (
-        (GREETING_OR_SIGN_OFF, "greeting or sign-off in the message, the code adds them"),
-        (DISCOUNT_TALK, "the message talks about the discount or how to use it, the code adds the offer line"),
-        (ASKS_FOR_REPLY, "the message asks the customer to reply or get in touch"),
-        (TIME_TOGETHER, "a claim about time together"),
-        (PRODUCTS_OR_STOCK, "a claim about products, new arrivals or stock"),
-        (STYLE_WORDS, "words to avoid"),
+        add("recent", f"a false claim about recent orders: {', '.join(words)}", words)
+    for kind, pattern, what in (
+        ("greeting", GREETING_OR_SIGN_OFF, "greeting or sign-off in the message, the code adds them"),
+        ("discount", DISCOUNT_TALK, "the message talks about the discount or how to use it, the code adds the offer line"),
+        ("reply", ASKS_FOR_REPLY, "the message asks the customer to reply or get in touch"),
+        ("together", TIME_TOGETHER, "a claim about time together"),
+        ("products", PRODUCTS_OR_STOCK, "a claim about products, new arrivals or stock"),
+        ("style", STYLE_WORDS, "words to avoid"),
     ):
         if words := _found(pattern, WISHES.sub(" ", text)):
-            problems.append(f"{what}: {', '.join(words)}")
-    return problems
+            add(kind, f"{what}: {', '.join(words)}", words)
+    return issues

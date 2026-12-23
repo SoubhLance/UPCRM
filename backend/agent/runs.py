@@ -21,9 +21,12 @@ from langgraph.types import Command
 from sqlalchemy.exc import IntegrityError
 
 from agent.graph import CHECKPOINT_FILE, EMPTY_STATE, build_graph, run_config, sqlite_checkpointer
+from agent.drafting import make_email
+from agent.explain import explain
 from agent.groups import Audience
+from agent.nodes import TOP_N, as_customer, load_ranked, rewrites_left, template_of
 from agent.offers import is_expired, offer_for, offer_text
-from agent.sending import _now, close_log, saved_results
+from agent.sending import QUIET_DAYS, _now, close_log, recently_emailed, saved_results
 from agent.templates import copy_for_run
 from database import SessionLocal
 from models import AgentRun
@@ -162,6 +165,25 @@ def make_plan(template_id: int, audience: Audience) -> dict:
     return {**EMPTY_STATE, "template": copy_for_run(template_id), "audience": audience}
 
 
+def make_chosen_plan(chosen: dict[int, int]) -> dict:
+    """The first state of a run for the customers an admin chose: {customer_id: template_id}.
+
+    The customers are already in it, so pick has nothing to do.
+    """
+    if not 1 <= len(chosen) <= TOP_N:
+        raise BadAnswer(f"Choose from 1 to {TOP_N} customers")
+    if recent := sorted(chosen.keys() & recently_emailed()):
+        raise RunConflict(f"Emailed in the last {QUIET_DAYS} days, so not again now: customer "
+                          f"{', '.join(map(str, recent))}")
+    ranked = load_ranked()
+    if unknown := [number for number in chosen if number not in ranked.index]:
+        raise BadAnswer(f"No customer in the churn data with ID {', '.join(map(str, unknown))}")
+    copies = {template_id: copy_for_run(template_id) for template_id in set(chosen.values())}
+    customers = [{**as_customer(row), "template": copies[chosen[int(row.Index)]]}
+                 for row in ranked.loc[list(chosen)].itertuples()]
+    return {**EMPTY_STATE, "audience": "chosen", "customers": customers}
+
+
 def first_input(run_id: str) -> dict:
     """What a run starts with, also when it stopped before its first step was saved."""
     row = _find(run_id)
@@ -211,8 +233,8 @@ def _launch(run_id: str, run_input, lock: sqlite3.Connection) -> threading.Threa
     return thread
 
 
-def start_run(started_by: str, template_id: int, audience: Audience) -> dict:
-    plan = make_plan(template_id, audience)
+def start_run(started_by: str, plan: dict) -> dict:
+    """plan comes from make_plan or make_chosen_plan."""
     run_id = uuid.uuid4().hex[:12]
     lock = _try_lock()
     if lock is None:
@@ -265,12 +287,46 @@ def answer_draft(run_id: str, customer_id: int, reply: dict, decided_by: str) ->
             raise BadAnswer("This draft has problems and cannot be approved. Edit or reject it.")
         if reply["action"] == "approve" and is_expired(question.get("valid_until")):
             raise BadAnswer("The offer has expired, so this draft cannot be approved. Reject it or cancel the run.")
+        if reply["action"] in ("write_again", "change_template"):
+            reply = _prepare_rewrite(reply, snapshot.values, customer_id)
         thread = _launch(run_id, Command(resume={**reply, "decided_by": decided_by}), lock)
     except BaseException:
         lock.close()
         raise
     thread.join(ANSWER_WAIT)
     return get_run(run_id)
+
+
+def _one(items: list[dict], customer_id: int) -> dict:
+    found = next((item for item in items if item["customer_id"] == customer_id), None)
+    if found is None:
+        raise RunNotFound(f"No draft for customer {customer_id} in this run")
+    return found
+
+
+def _prepare_rewrite(reply: dict, values: dict, customer_id: int) -> dict:
+    """Refuse what is not allowed, and add the run's own copy of the new template."""
+    if reply["action"] == "write_again":
+        if not rewrites_left(_one(values["drafts"], customer_id)):
+            raise BadAnswer("The AI has written this draft again as often as allowed. "
+                            "Edit it, use the standard text or reject it.")
+        return reply
+    if not _one(values["customers"], customer_id).get("group"):
+        raise BadAnswer("This run is from before there were templates, so its template cannot be changed")
+    return {"action": "change_template", "template": copy_for_run(reply["template_id"])}
+
+
+def check_text(run_id: str, customer_id: int, subject: str, message: str) -> dict:
+    """What is wrong with this text for this customer. It saves nothing and changes nothing."""
+    _row(run_id)
+    values = _snapshot(run_id).values
+    customer = _one(values.get("customers", []), customer_id)
+    _one(values.get("drafts", []), customer_id)
+    template = template_of(values, customer)
+    offer = offer_for(template, customer.get("group"))
+    # Saving an edit takes away the spaces at both ends, so they do not count here either
+    email = make_email(subject, message, offer, template["valid_until"] if template else None)
+    return {"issues": explain(email, customer, template)}
 
 
 def cancel_run(run_id: str, cancelled_by: str) -> dict:
@@ -324,16 +380,23 @@ def open_in_terminal(run_id: str, resume: bool, plan: dict | None = None):
 
 # --- What the API shows ---
 
+def _templates(values: dict) -> list[dict]:
+    """The different templates in a run. Empty for runs from before there were templates."""
+    found = [template_of(values, c) for c in values.get("customers", [])] or [values.get("template")]
+    return [t for i, t in enumerate(found) if t and t not in found[:i]]
+
+
 def _basics(row: AgentRun, status: str, values: dict) -> dict:
     # At the very start only the row has the plan
-    template = (values or (json.loads(row.plan) if row.plan else {})).get("template")
+    templates = _templates(values or (json.loads(row.plan) if row.plan else {}))
     return {
         "run_id": row.run_id,
         "status": status,
         "started_at": row.started_at,
         "started_by": row.started_by,
         "cancelled_by": row.cancelled_by,
-        "template_name": template["name"] if template else None,  # None: from before there were templates
+        # None: from before there were templates. dict.fromkeys leaves out equal names
+        "template_name": ", ".join(dict.fromkeys(t["name"] for t in templates)) or None,
         # Only the active run can be working, so the terminal lock is about this run
         "open_in_terminal": status == "working" and _is_locked(TERMINAL_LOCK),
         "draft_count": len(values.get("drafts", [])),
@@ -367,17 +430,25 @@ def get_run(run_id: str) -> dict:
     # A cancelled run never finished its own list of results, the log has all of them
     results = by_customer(saved_results(run_id) if status == "cancelled" else values.get("results", []))
     plan = values or first_input(run_id)
-    template = plan.get("template")
-    valid_until = template["valid_until"] if template else None
     drafts = []
     for d in values.get("drafts", []):
         number = d["customer_id"]
         decision, result = decisions.get(number, {}), results.get(number, {})
+        customer, template = customers[number], template_of(values, customers[number])
+        valid_until = template["valid_until"] if template else None
+        found = problems.get(number, {}).get("problems", [])
         drafts.append({
-            **customers[number],
-            "offer": offer_text(offer_for(template, customers[number].get("group"))),
+            **{key: value for key, value in customer.items() if key != "template"},
+            "offer": offer_text(offer_for(template, customer.get("group"))),
+            "template_id": template["template_id"] if template else None,
+            "template_name": template["name"] if template else None,
+            "valid_until": valid_until, "offer_expired": is_expired(valid_until),
             "subject": d["subject"], "message": d["message"], "body": d["body"], "source": d["source"],
-            "problems": problems.get(number, {}).get("problems", []),
+            "problems": found,
+            # The rules can be newer than a saved run, then only the old text is there
+            "issues": found and (explain(d, customer, template)
+                                 or [{"word": "", "text": problem, "places": []} for problem in found]),
+            "rewrites_left": rewrites_left(d),
             "decision": decision.get("decision"),
             "reject_reason": decision.get("reason") or None,
             "decided_by": decision.get("decided_by"),
@@ -386,5 +457,6 @@ def get_run(run_id: str) -> dict:
         })
     current = snapshot.interrupts[0].value["customer_id"] if status == "waiting" else None
     return {**_basics(row, status, values), "current_customer_id": current, "drafts": drafts,
-            "occasion": template["occasion"] if template else None, "audience": plan.get("audience", "all"),
-            "valid_until": valid_until, "offer_expired": is_expired(valid_until)}
+            "rewriting_customer_id": (values.get("rewrite") or {}).get("customer_id") if status == "working" else None,
+            "audience": plan.get("audience", "all"),
+            "templates": [{key: t[key] for key in ("name", "occasion", "valid_until")} for t in _templates(plan)]}

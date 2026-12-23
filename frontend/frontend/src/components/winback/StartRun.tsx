@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
 import { ErrorState } from "@/components/StateMessage";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -12,12 +11,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { getTemplates } from "@/lib/api/agent";
+import { useTemplates } from "@/hooks/use-templates";
 import { apiErrorMessage } from "@/lib/api/client";
 import { formatDay } from "@/lib/format";
-import { AUDIENCES, TEMPLATES_KEY } from "@/lib/winback";
+import { AUDIENCES } from "@/lib/winback";
 import type { Audience } from "@/types";
 import OfferList from "./OfferList";
+import TemplateSelect from "./TemplateSelect";
 
 interface StartRunProps {
   starting: boolean;
@@ -28,7 +28,7 @@ interface StartRunProps {
 export default function StartRun({ starting, onStart }: StartRunProps) {
   const [chosenId, setChosenId] = useState<number>();
   const [audience, setAudience] = useState<Audience>("all");
-  const query = useQuery({ queryKey: TEMPLATES_KEY, queryFn: getTemplates, retry: false });
+  const { query, usable } = useTemplates();
 
   if (query.isError) {
     return (
@@ -47,7 +47,6 @@ export default function StartRun({ starting, onStart }: StartRunProps) {
     );
   }
 
-  const usable = query.data.templates.filter((t) => !t.archived && !t.expired);
   const template = usable.find((t) => t.template_id === chosenId) ?? usable[0];
   const manage = (
     <Link
@@ -72,30 +71,24 @@ export default function StartRun({ starting, onStart }: StartRunProps) {
     <div className="grid gap-x-8 gap-y-5 lg:grid-cols-2">
       <div className="space-y-4">
         <p className="max-w-prose text-sm text-muted-foreground">
-          It chooses up to five customers and writes one email for each. You then approve, edit or
-          reject them one by one.
+          It chooses the five best customers of an audience and writes one email for each. You then
+          approve, edit or reject them one by one. You can also{" "}
+          <Link
+            to="/at-risk"
+            className="rounded font-medium text-primary underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            choose the customers yourself
+          </Link>
+          .
         </p>
         <div className="space-y-2">
           <Label htmlFor="run-template">Template</Label>
-          <Select
-            value={String(template.template_id)}
-            onValueChange={(value) => setChosenId(Number(value))}
-          >
-            <SelectTrigger id="run-template" className="h-11">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {usable.map((t) => (
-                <SelectItem
-                  key={t.template_id}
-                  value={String(t.template_id)}
-                  className="min-h-10 sm:min-h-8"
-                >
-                  {t.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <TemplateSelect
+            id="run-template"
+            templates={usable}
+            value={template.template_id}
+            onChange={setChosenId}
+          />
         </div>
         <div className="space-y-2">
           <Label htmlFor="run-audience">Audience</Label>

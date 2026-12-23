@@ -30,7 +30,10 @@ const COLUMNS: Column<AgentDraft>[] = [
       <>
         {sentence(d.offer)}
         {d.group && (
-          <span className="block text-xs text-muted-foreground">Group: {groupLabel(d.group)}</span>
+          <span className="block text-xs text-muted-foreground">
+            Group: {groupLabel(d.group)}
+            {d.template_name && <span className="block">Template: {d.template_name}</span>}
+          </span>
         )}
       </>
     ),

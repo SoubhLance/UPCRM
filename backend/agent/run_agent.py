@@ -66,7 +66,7 @@ def run_until_pause(graph, run_input, config):
                 continue
             print(
                 f"Node '{node}' returned:",
-                ", ".join(f"{len(v)} {k}" for k, v in changes.items()),
+                ", ".join(f"{len(v)} {k}" for k, v in changes.items() if k != "rewrite"),
             )
             if node == "check" and state:
                 show_rejected(state, changes["problems"])

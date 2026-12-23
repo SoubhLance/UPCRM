@@ -16,6 +16,8 @@ export const groupLabel = (group: OfferGroup | null) =>
 
 /** Every page that shows templates uses this key, so a change shows up everywhere. */
 export const TEMPLATES_KEY = ["agent", "templates"];
+export const RUNS_KEY = ["agent", "runs"];
+export const runKey = (id: string) => ["agent", "run", id];
 
 /** All drafts are answered, so the emails are being sent. */
 export const isSending = (run: AgentRunDetail) =>
@@ -23,9 +25,10 @@ export const isSending = (run: AgentRunDetail) =>
 
 export interface EmailCount {
   send: number;
-  skip: number;
-  /** Why the others are skipped. */
-  reason: "no address" | "expired";
+  /** Skipped, because there is no test address left. */
+  noAddress: number;
+  /** Skipped, because the offer has expired. */
+  expired: number;
 }
 
 /**
@@ -36,9 +39,13 @@ export interface EmailCount {
 export function countEmails(run: AgentRunDetail, approveNow?: number): EmailCount {
   const waiting = run.drafts
     .filter((d) => d.decision === "approved" || d.customer_id === approveNow)
-    .map((d, place) => ({ handled: d.email_status !== null, place }))
+    .map((d, place) => ({
+      handled: d.email_status !== null,
+      expired: d.offer_expired,
+      hasAddress: place < run.test_address_count,
+    }))
     .filter((d) => !d.handled);
-  if (run.offer_expired) return { send: 0, skip: waiting.length, reason: "expired" };
-  const send = waiting.filter((d) => d.place < run.test_address_count).length;
-  return { send, skip: waiting.length - send, reason: "no address" };
+  const expired = waiting.filter((d) => d.expired).length;
+  const send = waiting.filter((d) => !d.expired && d.hasAddress).length;
+  return { send, expired, noAddress: waiting.length - expired - send };
 }

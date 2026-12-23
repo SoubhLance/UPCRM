@@ -7,11 +7,11 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.types import interrupt
 
 from agent.checks import check_email
-from agent.drafting import make_email, write_emails
+from agent.drafting import make_email, standard_text, write_emails
 from agent.groups import group_of, risk_levels
 from agent.offers import is_expired, offer_for, offer_text
 from agent.sending import deliver, recently_emailed
-from agent.state import BuyerType, PickedCustomer, WinBackState
+from agent.state import BuyerType, Draft, PickedCustomer, Rewrite, TemplateCopy, WinBackState
 from ml.rank_customers import PROCESSED, load_model, rank_customers
 
 logger = logging.getLogger(__name__)
@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 RETAIL_TEST = PROCESSED / "retail_test.csv"
 TOP_N = 5
 MAX_ATTEMPTS = 2  # the first draft and one redraft
+MAX_REWRITES = 3  # how often a person can let the LLM write one draft again, also for another template
 REASON_LENGTH = 200  # a reject reason is short
 
 
@@ -55,18 +56,26 @@ def as_customer(row) -> PickedCustomer:
 
 def pick(state: WinBackState) -> dict:
     """Choose the best customers to win back, using the saved churn model."""
+    if state["customers"]:  # an admin chose them, see runs.make_chosen_plan
+        return {}
     ranked = load_ranked()
     # Not again within 30 days of an email that was sent or maybe sent. Dry runs do not count.
     ranked = ranked.drop(index=list(recently_emailed()), errors="ignore")
     audience = state.get("audience", "all")
     if audience != "all":
         ranked = ranked[ranked["group"] == audience]
-    return {"customers": [as_customer(row) for row in ranked.head(TOP_N).itertuples()]}
+    # Everyone gets their own copy, so it can be changed for one customer
+    copy = {"template": state["template"]} if state.get("template") else {}
+    return {"customers": [{**as_customer(row), **copy} for row in ranked.head(TOP_N).itertuples()]}
 
 
-def _offer(state: WinBackState, customer: PickedCustomer) -> dict:
+def template_of(state: WinBackState, customer: PickedCustomer) -> TemplateCopy | None:
+    """The customer's own template. Older runs have one for everyone, or none at all."""
+    return customer.get("template", state.get("template"))
+
+
+def _offer(template: TemplateCopy | None, customer: PickedCustomer) -> dict:
     """What make_email needs to know: this customer's offer and the last valid day."""
-    template = state.get("template")
     return {"offer": offer_for(template, customer.get("group")),
             "valid_until": template["valid_until"] if template else None}
 
@@ -77,10 +86,11 @@ def draft(state: WinBackState) -> dict:
     failed = {p["customer_id"]: p["problems"] for p in state["problems"]}
     todo = [c for c in state["customers"] if c["customer_id"] not in drafts or c["customer_id"] in failed]
 
-    for customer, text in zip(todo, write_emails(todo, failed, state.get("template"))):
+    templates = [template_of(state, c) for c in todo]
+    for customer, template, text in zip(todo, templates, write_emails(todo, failed, templates)):
         number = customer["customer_id"]
         # The LLM wrote the subject and the message, the code adds the offer
-        email = {**text, **make_email(text["subject"], text["message"], **_offer(state, customer))}
+        email = {**text, **make_email(text["subject"], text["message"], **_offer(template, customer))}
         attempts = drafts[number]["attempts"] + 1 if number in drafts else 1
         drafts[number] = {"customer_id": number, **email, "attempts": attempts}
     # What we return replaces the old list, so the good drafts must be in it too
@@ -92,7 +102,8 @@ def check(state: WinBackState) -> dict:
     customers = {c["customer_id"]: c for c in state["customers"]}
     problems = []
     for d in state["drafts"]:
-        found = check_email(d, customers[d["customer_id"]], state.get("template"))
+        customer = customers[d["customer_id"]]
+        found = check_email(d, customer, template_of(state, customer))
         if found:
             problems.append({"customer_id": d["customer_id"], "problems": found})
     return {"problems": problems}
@@ -116,7 +127,8 @@ def approve(state: WinBackState) -> dict:
     customer = next(c for c in state["customers"] if c["customer_id"] == d["customer_id"])
     problems = next((p["problems"] for p in state["problems"] if p["customer_id"] == d["customer_id"]), [])
 
-    offer = _offer(state, customer)
+    template = template_of(state, customer)
+    offer = _offer(template, customer)
 
     answer = interrupt({
         "customer_id": d["customer_id"], "buyer_type": customer["buyer_type"], "orders": customer["orders"],
@@ -142,14 +154,72 @@ def approve(state: WinBackState) -> dict:
         email = make_email(answer.get("subject", d["subject"]).strip(), answer.get("message", d["message"]).strip(),
                            **offer)
         edited = {**d, **email, "source": "edited"}
-        found = check_email(edited, customer, state.get("template"))
-        others = [p for p in state["problems"] if p["customer_id"] != d["customer_id"]]
-        return {
-            "drafts": [edited if x["customer_id"] == d["customer_id"] else x for x in state["drafts"]],
-            "problems": others + ([{"customer_id": d["customer_id"], "problems": found}] if found else []),
-        }
+        return _with_draft(state, edited, customer, template)
+    if wanted := _rewrite(answer, d, customer):
+        return {"rewrite": wanted}
     # A draft with problems or an expired offer cannot be approved, and a reject needs a reason: ask again
     return {}
+
+
+def _rewrite(answer: dict, d: Draft, customer: PickedCustomer) -> Rewrite | None:
+    """What the rewrite node has to do, if this answer asks for it and it is allowed."""
+    action, template, left = answer.get("action"), None, rewrites_left(d) > 0
+    if action == "change_template" and answer.get("template") and customer.get("group"):
+        template = answer["template"]
+    elif action != "standard_text" and not (action == "write_again" and left):
+        return None
+    how = "ai" if left and action != "standard_text" else "standard"
+    return {"customer_id": d["customer_id"], "how": how, "template": template}
+
+
+def rewrites_left(d: Draft) -> int:
+    return max(0, MAX_REWRITES - d.get("rewrites", 0))
+
+
+def _with_draft(state: WinBackState, d: Draft, customer: PickedCustomer, template: TemplateCopy | None) -> dict:
+    """The state with this draft instead of the old one, checked again. All other drafts stay as they are."""
+    number = d["customer_id"]
+    found = check_email(d, customer, template)
+    others = [p for p in state["problems"] if p["customer_id"] != number]
+    return {
+        "drafts": [d if x["customer_id"] == number else x for x in state["drafts"]],
+        "problems": others + ([{"customer_id": number, "problems": found}] if found else []),
+    }
+
+
+def rewrite(state: WinBackState) -> dict:
+    """Write one draft again. A step of its own, so a run that stops here can be continued.
+
+    It changes only this draft and never decides anything. After it approve asks about the draft again.
+    """
+    wanted = state["rewrite"]
+    number = wanted["customer_id"]
+    d = next(d for d in state["drafts"] if d["customer_id"] == number)
+    customer = next(c for c in state["customers"] if c["customer_id"] == number)
+    # Tell the LLM what was wrong, but only about its own text. A person can have typed the offer.
+    problems = {}
+    if d["source"] == "llm" and not wanted["template"]:
+        problems = {p["customer_id"]: p["problems"] for p in state["problems"]}
+    if wanted["template"]:
+        customer = {**customer, "template": wanted["template"]}
+    template = template_of(state, customer)
+
+    used = d.get("rewrites", 0)
+    if wanted["how"] == "ai":
+        [text] = write_emails([customer], problems, [template], True)
+        used += 1
+    else:
+        text = {**standard_text(customer), "source": "standard", "provider": ""}
+    new = {**d, **text, **make_email(text["subject"], text["message"], **_offer(template, customer)), "rewrites": used}
+    return {
+        "customers": [customer if c["customer_id"] == number else c for c in state["customers"]],
+        **_with_draft(state, new, customer, template),
+        "rewrite": {},
+    }
+
+
+def after_approve(state: WinBackState) -> str:
+    return "rewrite" if state.get("rewrite") else next_step(state)
 
 
 def next_step(state: WinBackState) -> str:
@@ -181,10 +251,8 @@ def send(state: WinBackState, config: RunnableConfig) -> dict:
     # The place among the approved customers picks the test address, the same on every resume
     approved = [x["customer_id"] for x in state["decisions"] if x["decision"] == "approved"]
     slot = approved.index(number) if number in approved else -1
-    result = deliver(run_id, decision, customer, d, problems, slot, state.get("template"))
+    result = deliver(run_id, decision, customer, d, problems, slot, template_of(state, customer))
     return {"results": [*state["results"], result]}
-
-
 
 
 SUMMARY_KEYS = ("approved", "rejected", "sent", "dry_run", "refused", "failed", "skipped", "unknown")

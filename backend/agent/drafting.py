@@ -123,7 +123,14 @@ def make_email(subject: str, message: str, offer: dict = OLD_OFFER, valid_until:
     return {"subject": subject, "message": message, "body": build_body(message, offer, valid_until)}
 
 
-async def _write_one(customer: PickedCustomer, problems: list[str], template: TemplateCopy | None) -> dict:
+def standard_text(customer: PickedCustomer) -> dict[str, str]:
+    """The fixed subject and message for this kind of customer."""
+    return (HELLO_TEMPLATES if gets_greeting(customer["days_quiet"]) else TEMPLATES)[customer["buyer_type"]]
+
+
+async def _write_one(
+    customer: PickedCustomer, problems: list[str], template: TemplateCopy | None, again: bool
+) -> dict:
     """Only the subject and the message. The offer is not known here, so it cannot reach the LLM."""
     buyer_type, hello = customer["buyer_type"], gets_greeting(customer["days_quiet"])
     # Only these two facts about the customer leave this computer
@@ -134,6 +141,8 @@ async def _write_one(customer: PickedCustomer, problems: list[str], template: Te
     if problems:
         request += "\n\nYour last draft was rejected. Write a new one without these problems:\n- "
         request += "\n- ".join(problems)
+    elif again:
+        request += "\n\nWrite it in a different way than last time."
     try:
         reply = await call_llm_with_fallback(
             [{"role": "user", "content": request}],
@@ -149,23 +158,26 @@ async def _write_one(customer: PickedCustomer, problems: list[str], template: Te
     ) as error:  # no key, no answer or a broken answer: the template always works
         logger.warning("Using the template: %s", type(error).__name__)
         return {
-            **(HELLO_TEMPLATES if hello else TEMPLATES)[buyer_type],
+            **standard_text(customer),
             "source": "template",
             "provider": "",
         }
 
 
 def write_emails(
-    customers: list[PickedCustomer], problems: dict[int, list[str]], template: TemplateCopy | None = None
+    customers: list[PickedCustomer], problems: dict[int, list[str]], templates: list[TemplateCopy | None],
+    again: bool = False,
 ) -> list[dict]:
     """One subject and message per customer, in the same order. The LLM calls run at the same time.
 
     problems has what check found in the last draft, by customer_id. It is empty the first time.
+    templates has one for each customer. again: a person did not want the last text.
     """
 
     async def write_all():
         return await asyncio.gather(
-            *(_write_one(c, problems.get(c["customer_id"], []), template) for c in customers)
+            *(_write_one(c, problems.get(c["customer_id"], []), template, again)
+              for c, template in zip(customers, templates))
         )
 
     return asyncio.run(write_all())

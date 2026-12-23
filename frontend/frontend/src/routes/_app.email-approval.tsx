@@ -22,7 +22,7 @@ import StartRun from "@/components/winback/StartRun";
 import { answerDraft, cancelRun, continueRun, getRun, getRuns, startRun } from "@/lib/api/agent";
 import { apiErrorMessage } from "@/lib/api/client";
 import { formatDateTime, plural } from "@/lib/format";
-import { countEmails, isSending, type EmailCount } from "@/lib/winback";
+import { countEmails, isSending, RUNS_KEY, runKey, type EmailCount } from "@/lib/winback";
 import type { AgentRun, AgentRunDetail, Audience, DraftReply } from "@/types";
 
 export const Route = createFileRoute("/_app/email-approval")({
@@ -31,9 +31,6 @@ export const Route = createFileRoute("/_app/email-approval")({
     typeof search.run === "string" ? { run: search.run } : {},
   component: EmailApprovalPage,
 });
-
-const RUNS = ["agent", "runs"];
-const runKey = (id: string) => ["agent", "run", id];
 
 const isActive = (run: AgentRun) => ["working", "waiting", "stopped"].includes(run.status);
 const currentDraft = (run: AgentRunDetail) =>
@@ -71,16 +68,17 @@ const RUN_COLUMNS: Column<AgentRun>[] = [
 ];
 
 /** For a confirmation: how many emails go out, and how many do not. */
-function describeEmails({ send, skip, reason }: EmailCount): string {
+function describeEmails({ send, noAddress, expired }: EmailCount): string {
   const sent = send
     ? `${plural(send, "email")} will go out to the test addresses.`
     : "No emails will go out.";
-  const skipped = skip
-    ? ` ${plural(skip, "approved email")} will be skipped, because ${
-        reason === "expired" ? "the offer has expired" : "there is no test address left"
-      }.`
-    : "";
-  return sent + skipped;
+  const skipped = (count: number, why: string) =>
+    count ? ` ${plural(count, "approved email")} will be skipped, because ${why}.` : "";
+  return (
+    sent +
+    skipped(noAddress, "there is no test address left") +
+    skipped(expired, "the offer has expired")
+  );
 }
 
 interface Message {
@@ -93,7 +91,7 @@ function EmailApprovalPage() {
     <div className="space-y-6">
       <PageHeader
         title="Email approval"
-        description="AI writes an email for each of the five best customers to win back, and code adds the offer. Nothing goes out before you have read and approved it."
+        description="AI writes an email for each customer you want to win back, and code adds the offer. Nothing goes out before you have read and approved it."
       />
       <AdminOnly>
         <Approval />
@@ -110,7 +108,7 @@ function Approval() {
   const [starting, setStarting] = useState(false);
   const startingNow = useRef(false);
 
-  const runs = useQuery({ queryKey: RUNS, queryFn: getRuns, retry: false });
+  const runs = useQuery({ queryKey: RUNS_KEY, queryFn: getRuns, retry: false });
   const run = useQuery({
     queryKey: runKey(shownId ?? ""),
     queryFn: () => getRun(shownId!),
@@ -134,7 +132,7 @@ function Approval() {
   const progress = run.data && `${run.data.run_id} ${run.data.status} ${run.data.decided_count}`;
   useEffect(() => {
     if (!progress) return;
-    queryClient.invalidateQueries({ queryKey: RUNS });
+    queryClient.invalidateQueries({ queryKey: RUNS_KEY });
     queryClient.invalidateQueries({ queryKey: ["agent", "at-risk"] });
   }, [progress, queryClient]);
 
@@ -149,7 +147,7 @@ function Approval() {
     setStarting(true);
     setMessage(null);
     try {
-      const started = await startRun(templateId, audience);
+      const started = await startRun({ template_id: templateId, audience });
       queryClient.setQueryData(runKey(started.run_id), started);
       show(started.run_id);
     } catch (err) {
@@ -330,6 +328,7 @@ function RunView({ run, onMessage }: RunViewProps) {
       const same = currentDraft(now);
       if (
         same?.customer_id !== draft.customer_id ||
+        same.template_id !== draft.template_id ||
         same.subject !== draft.subject ||
         same.message !== draft.message
       ) {
@@ -343,7 +342,8 @@ function RunView({ run, onMessage }: RunViewProps) {
         return false;
       }
       // After the last answer the emails go out. The sending mode is the one from just now.
-      const isLast = reply.action !== "edit" && now.decided_count === now.draft_count - 1;
+      const decides = reply.action === "approve" || reply.action === "reject";
+      const isLast = decides && now.decided_count === now.draft_count - 1;
       if (isLast && !now.dry_run && !confirmed) {
         const approveNow = reply.action === "approve" ? draft.customer_id : undefined;
         setToConfirm({ reply, emails: countEmails(now, approveNow) });
@@ -371,6 +371,13 @@ function RunView({ run, onMessage }: RunViewProps) {
     });
   const goOn = () => change(continueRun, "The run was not continued.");
 
+  // A draft that is written again stays on the screen, with its buttons off
+  const rewritten =
+    run.status === "working" && !run.open_in_terminal
+      ? run.drafts.find((d) => d.customer_id === run.rewriting_customer_id)
+      : undefined;
+  const shown = run.status === "waiting" ? draft : rewritten;
+
   const canCancel = run.status === "waiting" || run.status === "stopped";
   // Continuing sends the emails that are left, without another question
   const left = countEmails(run);
@@ -379,18 +386,18 @@ function RunView({ run, onMessage }: RunViewProps) {
   return (
     <>
       <RunPlan run={run} />
-      {run.status === "working" && (
+      {run.status === "working" && !rewritten && (
         <RunWorking key={`${run.draft_count} ${run.decided_count}`} run={run} />
       )}
-      {run.status === "waiting" && draft && (
+      {shown && (
         <DraftReview
-          key={draft.customer_id}
-          draft={draft}
+          key={shown.customer_id}
+          runId={id}
+          draft={shown}
           position={run.decided_count + 1}
           total={run.draft_count}
-          validUntil={run.valid_until}
-          expired={run.offer_expired}
           saving={saving}
+          rewriting={rewritten !== undefined}
           onAnswer={answer}
         />
       )}

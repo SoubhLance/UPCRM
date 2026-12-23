@@ -2,12 +2,13 @@ import type {
   AgentRunDetail,
   AgentRunList,
   AtRiskPage,
-  Audience,
   DraftReply,
+  NewRun,
   OfferTemplate,
   OfferTemplateList,
   Risk,
   TemplateFields,
+  TextIssue,
 } from "@/types";
 import { api } from "./client";
 
@@ -30,12 +31,20 @@ export async function getRun(id: string): Promise<AgentRunDetail> {
   return data;
 }
 
-export async function startRun(templateId: number, audience: Audience): Promise<AgentRunDetail> {
-  const { data } = await api.post<AgentRunDetail>("/agent/runs", {
-    template_id: templateId,
-    audience,
-  });
+export async function startRun(run: NewRun): Promise<AgentRunDetail> {
+  const { data } = await api.post<AgentRunDetail>("/agent/runs", run);
   return data;
+}
+
+/** What is wrong with a text that is not saved yet. */
+export async function checkText(
+  id: string,
+  text: { customer_id: number; subject: string; message: string },
+  signal: AbortSignal,
+): Promise<TextIssue[]> {
+  const path = `/agent/runs/${encodeURIComponent(id)}/check`;
+  const { data } = await api.post<{ issues: TextIssue[] }>(path, text, { signal });
+  return data.issues;
 }
 
 /** customerId says which draft the answer is for. The backend refuses it for any other draft. */

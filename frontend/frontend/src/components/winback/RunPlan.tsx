@@ -11,12 +11,21 @@ export default function RunPlan({ run }: { run: AgentRunDetail }) {
       </p>
     );
   }
-  const facts = [
-    ["Template", run.template_name],
-    ["Occasion", run.occasion],
-    ["Audience", AUDIENCES.find((a) => a.value === run.audience)?.label],
-    ["Valid until", run.valid_until ? formatDay(run.valid_until, true) : "No last day"],
-  ];
+  const audience = AUDIENCES.find((a) => a.value === run.audience)?.label ?? "Chosen customers";
+  const [first, ...others] = run.templates;
+  const facts =
+    others.length > 0
+      ? // Each draft shows its own occasion and last day
+        [
+          ["Templates", run.template_name],
+          ["Audience", audience],
+        ]
+      : [
+          ["Template", run.template_name],
+          ["Occasion", first.occasion],
+          ["Audience", audience],
+          ["Valid until", first.valid_until ? formatDay(first.valid_until, true) : "No last day"],
+        ];
   return (
     <dl className="flex flex-wrap gap-x-6 gap-y-1 px-1 text-sm">
       {facts.map(([label, value]) => (

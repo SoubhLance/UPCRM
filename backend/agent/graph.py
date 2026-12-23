@@ -1,6 +1,7 @@
 """The graph: which nodes exist and in what order they run.
 
 Plan: pick -> draft -> check -> approve -> send -> log
+rewrite is a side step: approve -> rewrite -> approve. It has no other way out, so it can never send.
 """
 import sqlite3
 from contextlib import closing, contextmanager
@@ -9,7 +10,7 @@ from pathlib import Path
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 
-from agent.nodes import after_check, approve, check, draft, log, next_step, pick, send
+from agent.nodes import after_approve, after_check, approve, check, draft, log, next_step, pick, rewrite, send
 from agent.state import WinBackState
 
 # The saved runs. backend/db/ is in .gitignore. The state has no names or email addresses.
@@ -21,6 +22,7 @@ EMPTY_STATE = {
     "customers": [],
     "drafts": [],
     "problems": [],
+    "rewrite": {},
     "decisions": [],
     "results": [],
     "summary": {},
@@ -39,6 +41,7 @@ def build_graph(checkpointer=None):
     builder.add_node("draft", draft)
     builder.add_node("check", check)
     builder.add_node("approve", approve)
+    builder.add_node("rewrite", rewrite)
     builder.add_node("send", send)
     builder.add_node("log", log)
     builder.add_edge(START, "pick")
@@ -49,7 +52,8 @@ def build_graph(checkpointer=None):
     builder.add_conditional_edges("check", after_check, ["draft", *steps])
     # approve asks about one draft each time and send handles one decision each time,
     # so each runs again until its work is done
-    builder.add_conditional_edges("approve", next_step, steps)
+    builder.add_conditional_edges("approve", after_approve, ["rewrite", *steps])
+    builder.add_edge("rewrite", "approve")
     builder.add_conditional_edges("send", next_step, steps)
     builder.add_edge("log", END)
     return builder.compile(checkpointer=checkpointer)

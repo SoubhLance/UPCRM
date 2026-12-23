@@ -229,7 +229,7 @@ def test_later_edits_do_not_change_a_started_run(shop, llm, mail, admin):
     admin.post("/agent/templates/1", json=fields(name="Changed", valid_until="2026-12-02"))
     admin.post("/agent/templates/1/archive")
     after = answer(admin, run, 106, "edit", subject="A kind hello to you").json()
-    assert after["template_name"] == "Win back" and after["valid_until"] is None
+    assert after["template_name"] == "Win back" and after["templates"][0]["valid_until"] is None
     assert after["drafts"][0]["offer"] == "20% off" and "Your 20% off is" in after["drafts"][0]["body"]
     answer(admin, run, 106)
     assert reject_all(admin, run)["drafts"][0]["email_status"] == "sent" and "20% off" in mail.sent[0]["body"]
@@ -272,7 +272,7 @@ def test_offer_that_expires_during_the_run_is_not_approved_or_sent(shop, llm, ma
     on_day(monkeypatch, "2026-12-26")
     refused = answer(admin, run, 105)
     assert refused.status_code == 400 and "expired" in refused.json()["detail"]
-    assert admin.get(f"/agent/runs/{run['run_id']}").json()["offer_expired"] is True
+    assert admin.get(f"/agent/runs/{run['run_id']}").json()["drafts"][0]["offer_expired"] is True
     done = reject_all(admin, run)
     assert (done["drafts"][0]["email_status"], done["drafts"][0]["email_reason"]) == ("skipped", "the offer has expired")
     assert mail.sent == []
@@ -390,7 +390,7 @@ def test_old_run_opens_and_can_be_finished(shop, mail, admin, db, run_file):
     db.add(AgentRun(run_id="older", started_by="terminal", started_at=sending._now(), active=1))
     db.commit()
     run = admin.get("/agent/runs/older").json()
-    assert (run["status"], run["template_name"], run["occasion"], run["audience"]) == ("waiting", None, None, "all")
+    assert (run["status"], run["template_name"], run["templates"], run["audience"]) == ("waiting", None, [], "all")
     assert [(d["group"], d["offer"], d["problems"]) for d in run["drafts"]] == [(None, "10% off", [])] * 2
     assert answer(admin, run, 106, "edit", subject="We have missed you").json()["drafts"][0]["problems"] == []
     answer(admin, run, 106)

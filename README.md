@@ -334,9 +334,10 @@ Dataset email addresses are never contacted.
 # 💌 Win-back Agent API (admin only)
 
 * `GET /agent/at-risk`: customers with a high, medium or low risk, compared with the others
-* `POST /agent/runs`: start a run, the drafts are written in the background
+* `POST /agent/runs`: start a run for a template and an audience, or for up to 5 chosen customers with a template for each
 * `GET /agent/runs` and `GET /agent/runs/{run_id}`: all runs, or one run with its drafts
-* `POST /agent/runs/{run_id}/answer`: approve, reject or edit the current draft
+* `POST /agent/runs/{run_id}/answer`: approve, reject or edit the current draft, or let it be written again (by the AI at most 3 times, as the standard text, or for another template)
+* `POST /agent/runs/{run_id}/check`: check a text while it is typed, nothing is saved
 * `POST /agent/runs/{run_id}/continue`: go on with a run that stopped, for example after a restart
 * `POST /agent/runs/{run_id}/cancel`: end a waiting or stopped run for good
 

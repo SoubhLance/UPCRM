@@ -125,17 +125,26 @@ export interface AtRiskCustomer {
   orders: number;
   buyer_type: BuyerType;
   last_email_status: string | null;
+  /** In the last 30 days, so no run can be started for them. */
+  recently_emailed: boolean;
 }
 
 export interface AtRiskPage {
   dry_run: boolean;
   total: number;
+  /** How many customers one run can have. */
+  max_chosen: number;
   customers: AtRiskCustomer[];
 }
 
 /** Decided by the backend, in agent/groups.py. */
 export type OfferGroup = "critical" | "high" | "other";
 export type Audience = "all" | OfferGroup;
+
+/** What a new run needs: a template for an audience, or the customers with a template for each. */
+export type NewRun =
+  | { template_id: number; audience: Audience }
+  | { customers: { customer_id: number; template_id: number }[] };
 
 export type Offer =
   | { type: "percent"; percent: number }
@@ -175,7 +184,7 @@ export interface AgentRun {
   /** An admin ID or "terminal". */
   started_by: string;
   cancelled_by: string | null;
-  /** Empty for runs from before there were templates. */
+  /** All names if there are more templates. Empty for runs from before there were templates. */
   template_name: string | null;
   /** True only while the terminal holds the run. */
   open_in_terminal: boolean;
@@ -189,6 +198,14 @@ export interface AgentRunList {
   runs: AgentRun[];
 }
 
+/** What is wrong with a text. The rules and the words come from the backend. */
+export interface TextIssue {
+  /** Empty if it is not about certain words. */
+  word: string;
+  text: string;
+  places: { field: "subject" | "message"; start: number; end: number }[];
+}
+
 export interface AgentDraft {
   customer_id: number;
   days_quiet: number;
@@ -198,11 +215,23 @@ export interface AgentDraft {
   group: OfferGroup | null;
   /** In words, for example "30% off". */
   offer: string;
+  template_id: number | null;
+  template_name: string | null;
+  /** The last day of the offer. */
+  valid_until: string | null;
+  /** The last day is over: it cannot be approved or sent any more. */
+  offer_expired: boolean;
   subject: string;
   message: string;
   /** The whole email. It has {{first_name}}, never a real name. */
   body: string;
+  /** template: the AI failed, so it is the standard text. standard: a person chose that text. */
+  source: "llm" | "template" | "standard" | "edited";
   problems: string[];
+  /** The same problems, explained. */
+  issues: TextIssue[];
+  /** How often the AI can write it again. */
+  rewrites_left: number;
   decision: "approved" | "rejected" | null;
   reject_reason: string | null;
   email_status: string | null;
@@ -215,15 +244,17 @@ export interface AgentRunDetail extends AgentRun {
   test_address_count: number;
   /** The draft that needs an answer now. */
   current_customer_id: number | null;
-  occasion: string | null;
-  audience: Audience;
-  valid_until: string | null;
-  /** The last valid day is over: nothing can be approved or sent any more. */
-  offer_expired: boolean;
+  /** The draft that is being written again now. */
+  rewriting_customer_id: number | null;
+  audience: Audience | "chosen";
+  templates: { name: string; occasion: string; valid_until: string | null }[];
   drafts: AgentDraft[];
 }
 
 export type DraftReply =
   | { action: "approve" }
   | { action: "reject"; reason: string }
-  | { action: "edit"; subject?: string; message?: string };
+  | { action: "edit"; subject?: string; message?: string }
+  | { action: "write_again" }
+  | { action: "standard_text" }
+  | { action: "change_template"; template_id: number };

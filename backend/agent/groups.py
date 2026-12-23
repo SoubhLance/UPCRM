@@ -5,6 +5,7 @@ Group = Literal["critical", "high", "other"]
 GROUPS: tuple[Group, ...] = get_args(Group)
 Audience = Literal["all", "critical", "high", "other"]
 AUDIENCES: tuple[Audience, ...] = get_args(Audience)
+RunAudience = Literal["all", "critical", "high", "other", "chosen"]  # chosen: an admin ticked the customers
 
 LONG_QUIET_DAYS = 180  # quiet for more days than this is a long time
 

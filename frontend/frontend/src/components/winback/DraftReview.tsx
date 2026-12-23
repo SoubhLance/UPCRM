@@ -1,48 +1,68 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Check, Pencil, X } from "lucide-react";
+import { Check, FileText, Loader2, Pencil, Sparkles, X } from "lucide-react";
 import Notice from "@/components/Notice";
 import Panel from "@/components/Panel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { formatDay, formatNumber, humanize } from "@/lib/format";
+import { formatDay, formatNumber, humanize, plural } from "@/lib/format";
 import { groupLabel } from "@/lib/winback";
 import type { AgentDraft, DraftReply } from "@/types";
+import ChangeTemplate from "./ChangeTemplate";
+import ConfirmDialog from "./ConfirmDialog";
+import EditForm from "./EditForm";
 import EmailPreview from "./EmailPreview";
+import IssueList from "./IssueList";
+
+const SOURCES: Record<AgentDraft["source"], string> = {
+  llm: "Written by AI",
+  template: "Standard text",
+  standard: "Standard text",
+  edited: "Edited",
+};
+
+/** These write the draft again. They never approve or send anything. */
+const isRewrite = (reply: DraftReply) =>
+  ["write_again", "standard_text", "change_template"].includes(reply.action);
 
 interface DraftReviewProps {
+  runId: string;
   draft: AgentDraft;
   /** Which draft this is, counted from 1. */
   position: number;
   total: number;
-  /** The last day of the offer. */
-  validUntil: string | null;
-  /** The last day is over, so the draft cannot be approved. */
-  expired: boolean;
   /** An answer is being saved: every button is off. */
   saving: boolean;
+  /** The draft is being written again: every button is off. */
+  rewriting: boolean;
   /** Resolves to true when the answer was saved. */
   onAnswer: (reply: DraftReply) => Promise<boolean>;
 }
 
 /** One draft with its buttons. Give it the customer number as key, so nothing is kept for the next draft. */
 export default function DraftReview({
+  runId,
   draft,
   position,
   total,
-  validUntil,
-  expired,
   saving,
+  rewriting,
   onAnswer,
 }: DraftReviewProps) {
   const [mode, setMode] = useState<"view" | "edit" | "reject">("view");
+  const [asked, setAsked] = useState<"nothing" | "rewrite" | "other">("nothing");
+  const [isNew, setIsNew] = useState(false);
+  const [unsaved, setUnsaved] = useState(false);
+  const [toConfirm, setToConfirm] = useState<DraftReply | null>(null);
   const top = useRef<HTMLDivElement>(null);
+
+  const off = saving || rewriting;
+  const writing = rewriting || (saving && asked === "rewrite");
   const hasProblems = draft.problems.length > 0;
-  const hint = expired
-    ? "The offer has expired, so this draft cannot be approved. Reject it or cancel the run."
+  const hint = draft.offer_expired
+    ? "The offer has expired, so this draft cannot be approved. Change the template, reject the draft or cancel the run."
     : hasProblems
-      ? "This draft has problems, so it cannot be approved. Edit or reject it."
+      ? "This draft has problems, so it cannot be approved. Edit it, write it again or reject it."
       : null;
 
   // A new draft: start reading at the top, also with a screen reader
@@ -50,10 +70,22 @@ export default function DraftReview({
 
   const backToEmail = () => {
     setMode("view");
+    setUnsaved(false);
     top.current?.focus();
   };
   const answer = async (reply: DraftReply) => {
-    if (await onAnswer(reply)) backToEmail();
+    setAsked(isRewrite(reply) ? "rewrite" : "other");
+    setIsNew(false);
+    const done = await onAnswer(reply);
+    setAsked("nothing");
+    if (!done) return;
+    setIsNew(isRewrite(reply));
+    backToEmail();
+  };
+  /** A new text replaces what is typed, so ask first. */
+  const writeAgain = (reply: DraftReply) => {
+    if (mode === "edit" && unsaved) setToConfirm(reply);
+    else answer(reply);
   };
 
   return (
@@ -62,6 +94,7 @@ export default function DraftReview({
       tabIndex={-1}
       role="group"
       aria-label={`Draft ${position} of ${total}, customer ${draft.customer_id}`}
+      aria-busy={writing}
       className="grid scroll-mt-20 items-start gap-6 rounded-2xl outline-none lg:grid-cols-3"
     >
       <Panel
@@ -73,27 +106,56 @@ export default function DraftReview({
         }
         className="lg:col-span-2"
       >
+        <div role="status">
+          {writing ? (
+            <p className="mb-4 flex items-center gap-2.5 rounded-lg bg-info-soft p-3 text-sm text-info">
+              <Loader2 size={18} className="shrink-0 animate-spin" aria-hidden="true" />
+              This draft is being written again. The other drafts stay as they are.
+            </p>
+          ) : isNew ? (
+            <p className="mb-4 flex items-center gap-2.5 rounded-lg bg-info-soft p-3 text-sm text-info">
+              <FileText size={18} className="shrink-0" aria-hidden="true" />
+              {draft.source === "template"
+                ? "The AI did not answer, so this is the standard text. Read it before you approve it."
+                : "This is the new text. Read it before you approve it."}
+            </p>
+          ) : null}
+        </div>
         {mode === "edit" ? (
-          <EditForm draft={draft} saving={saving} onSave={answer} onCancel={backToEmail} />
+          <EditForm
+            runId={runId}
+            draft={draft}
+            saving={off}
+            onChanged={setUnsaved}
+            onSave={answer}
+            onCancel={backToEmail}
+          />
         ) : (
           <>
-            <EmailPreview subject={draft.subject} body={draft.body} />
+            <div className={writing ? "opacity-50" : undefined}>
+              <EmailPreview draft={draft} />
+            </div>
+            {hasProblems && !writing && (
+              <Notice tone="warning" className="mt-4">
+                <IssueList issues={draft.issues} />
+              </Notice>
+            )}
             {mode === "reject" ? (
-              <RejectForm saving={saving} onReject={answer} onCancel={backToEmail} />
+              <RejectForm saving={off} onReject={answer} onCancel={backToEmail} />
             ) : (
               <div className="mt-5 flex flex-wrap gap-3">
                 <Button
                   className="h-11 flex-1 px-5 sm:flex-none"
-                  disabled={saving || hint !== null}
-                  aria-describedby={hint ? "approve-hint" : undefined}
+                  disabled={off || hint !== null}
+                  aria-describedby={hint && !writing ? "approve-hint" : undefined}
                   onClick={() => answer({ action: "approve" })}
                 >
-                  <Check /> {saving ? "Saving…" : "Approve"}
+                  <Check /> {saving && !writing ? "Saving…" : "Approve"}
                 </Button>
                 <Button
                   variant="outline"
                   className="h-11 flex-1 px-5 sm:flex-none"
-                  disabled={saving}
+                  disabled={off}
                   onClick={() => setMode("edit")}
                 >
                   <Pencil /> Edit
@@ -101,12 +163,12 @@ export default function DraftReview({
                 <Button
                   variant="outline"
                   className="h-11 flex-1 px-5 sm:flex-none"
-                  disabled={saving}
+                  disabled={off}
                   onClick={() => setMode("reject")}
                 >
                   <X /> Reject
                 </Button>
-                {hint && (
+                {hint && !writing && (
                   <p id="approve-hint" className="basis-full text-sm text-muted-foreground">
                     {hint}
                   </p>
@@ -115,104 +177,71 @@ export default function DraftReview({
             )}
           </>
         )}
+        {mode !== "reject" && (
+          <div className="mt-6 border-t pt-5">
+            <h3 className="text-sm font-medium">Do you want another text?</h3>
+            <div className="mt-3 flex flex-wrap gap-3">
+              <Button
+                variant="outline"
+                className="h-11 flex-1 px-5 sm:flex-none"
+                disabled={off || draft.rewrites_left === 0}
+                aria-describedby="rewrite-hint"
+                onClick={() => writeAgain({ action: "write_again" })}
+              >
+                <Sparkles /> Write again with AI
+              </Button>
+              <Button
+                variant="outline"
+                className="h-11 flex-1 px-5 sm:flex-none"
+                disabled={off}
+                onClick={() => writeAgain({ action: "standard_text" })}
+              >
+                <FileText /> Use the standard text
+              </Button>
+            </div>
+            <p id="rewrite-hint" className="mt-3 text-sm text-muted-foreground">
+              {draft.rewrites_left > 0
+                ? `The AI can write this draft again ${plural(draft.rewrites_left, "more time")}.${draft.group ? " This also counts when you change the template." : ""}`
+                : "The AI cannot write this draft again. Edit it or use the standard text."}{" "}
+              Nothing is approved or sent.
+            </p>
+          </div>
+        )}
       </Panel>
       <Panel title={`Customer ${draft.customer_id}`}>
         <dl className="-my-3 divide-y text-sm">
           {[
-            // Runs from before there were templates have no group
+            // Runs from before there were templates have no group and no template
             ...(draft.group ? [["Group", groupLabel(draft.group)]] : []),
+            ...(draft.template_name ? [["Template", draft.template_name]] : []),
             ["Offer", draft.offer.charAt(0).toUpperCase() + draft.offer.slice(1)],
-            ...(validUntil ? [["Valid until", formatDay(validUntil, true)]] : []),
+            ...(draft.valid_until ? [["Valid until", formatDay(draft.valid_until, true)]] : []),
             ["Buyer type", humanize(draft.buyer_type)],
             ["Orders", formatNumber(draft.orders)],
             ["Days quiet", formatNumber(draft.days_quiet)],
-            ["Problems", hasProblems ? formatNumber(draft.problems.length) : "None"],
+            ["Text", SOURCES[draft.source]],
           ].map(([label, value]) => (
             <div key={label} className="flex justify-between gap-4 py-3">
               <dt className="text-muted-foreground">{label}</dt>
-              <dd className="text-right font-medium">{value}</dd>
+              <dd className="min-w-0 text-right font-medium break-words">{value}</dd>
             </div>
           ))}
         </dl>
-        {hasProblems && (
-          <Notice tone="warning" className="mt-5">
-            <ul className="space-y-1.5">
-              {draft.problems.map((problem) => (
-                <li key={problem}>{problem.charAt(0).toUpperCase() + problem.slice(1)}</li>
-              ))}
-            </ul>
-          </Notice>
+        {draft.group && (
+          <ChangeTemplate draft={draft} group={draft.group} saving={off} onChange={writeAgain} />
         )}
       </Panel>
+      <ConfirmDialog
+        open={toConfirm !== null}
+        onClose={() => setToConfirm(null)}
+        title="Replace your text?"
+        confirmLabel="Replace it"
+        cancelLabel="Keep my text"
+        onConfirm={() => toConfirm && answer(toConfirm)}
+      >
+        You have changes that are not saved. The new text replaces them.
+      </ConfirmDialog>
     </div>
-  );
-}
-
-interface EditFormProps {
-  draft: AgentDraft;
-  saving: boolean;
-  onSave: (reply: DraftReply) => void;
-  onCancel: () => void;
-}
-
-function EditForm({ draft, saving, onSave, onCancel }: EditFormProps) {
-  const [subject, setSubject] = useState(draft.subject);
-  const [message, setMessage] = useState(draft.message);
-  const newSubject = subject.trim() === draft.subject ? undefined : subject.trim();
-  const newMessage = message.trim() === draft.message ? undefined : message.trim();
-  const changed = newSubject !== undefined || newMessage !== undefined;
-  const complete = subject.trim() !== "" && message.trim() !== "";
-
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    // Only what changed is sent, the rest stays as it is
-    if (changed && complete) onSave({ action: "edit", subject: newSubject, message: newMessage });
-  };
-
-  return (
-    <form onSubmit={submit} className="space-y-4">
-      <div className="space-y-2">
-        <Label htmlFor="draft-subject">Subject</Label>
-        <Input
-          id="draft-subject"
-          value={subject}
-          onChange={(e) => setSubject(e.target.value)}
-          required
-          maxLength={300}
-          autoFocus
-          className="h-11"
-        />
-      </div>
-      <div className="space-y-2">
-        <Label htmlFor="draft-message">Message</Label>
-        <Textarea
-          id="draft-message"
-          value={message}
-          onChange={(e) => setMessage(e.target.value)}
-          required
-          maxLength={3000}
-          rows={6}
-          aria-describedby="draft-message-hint"
-        />
-        <p id="draft-message-hint" className="text-sm text-muted-foreground">
-          Write 2 or 3 sentences. Your text is checked again when you save it.
-        </p>
-      </div>
-      <div className="flex flex-wrap gap-3">
-        <Button type="submit" className="h-11 px-5" disabled={saving || !changed || !complete}>
-          {saving ? "Saving…" : "Save changes"}
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          className="h-11 px-5"
-          disabled={saving}
-          onClick={onCancel}
-        >
-          Back
-        </Button>
-      </div>
-    </form>
   );
 }
 

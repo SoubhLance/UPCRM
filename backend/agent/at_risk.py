@@ -1,5 +1,6 @@
 """The at-risk list for the API. It uses the same ranking as pick."""
 from agent.nodes import as_customer, load_ranked
+from agent.sending import recently_emailed
 from database import SessionLocal
 from models import AgentEmail
 
@@ -24,4 +25,6 @@ def at_risk_customers(risk: str | None, limit: int, offset: int) -> tuple[int, l
         ranked = ranked[ranked["risk"] == risk]
     page = [{**as_customer(row), "risk": row.risk} for row in ranked.iloc[offset:offset + limit].itertuples()]
     statuses = last_statuses([c["customer_id"] for c in page])
-    return len(ranked), [{**c, "last_email_status": statuses.get(c["customer_id"])} for c in page]
+    not_now = recently_emailed()
+    return len(ranked), [{**c, "last_email_status": statuses.get(c["customer_id"]),
+                          "recently_emailed": c["customer_id"] in not_now} for c in page]
