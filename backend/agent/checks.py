@@ -6,11 +6,12 @@ The problem texts go back to the LLM for the redraft, so they must not contain c
 import re
 import unicodedata
 
-from agent.drafting import DISCOUNT_PERCENT, PLACEHOLDER
+from agent.drafting import DISCOUNT_PERCENT, OFFER_LINE, OPT_OUT_LINE, PLACEHOLDER, build_body
 from agent.state import BuyerType
 
 SUBJECT_LENGTH = (5, 80)  # characters
-BODY_LENGTH = (80, 1200)
+MESSAGE_LENGTH = (40, 400)
+MESSAGE_SENTENCES = (2, 3)
 
 
 def _words(*patterns: str) -> re.Pattern:
@@ -54,13 +55,46 @@ LINK = _words(r"https?:", r"www\.", r"\b[a-z0-9-]+\.[a-z]{2,}\b")
 PHONE = _words(r"(?:\d[\s().-]*){7,}")
 ONLY_FOR_REGULAR = _words(r"\b(?:loyal|regular)\w*", r"\bv\.?i\.?p\b", r"\bvalued members?\b")
 
+# Only for the message, the part the LLM writes. The code adds the facts.
+GREETING_OR_SIGN_OFF = _words(
+    r"^(?:hi|hello|hey|dear|greetings)\b", r"\bregards\b", r"\bsincerely\b", r"\bcheers\b",
+    r"\b(?:best|warm|kind)(?:est)? wishes\b", r"\bshop team\b", r"\bthe team\b",
+)
+DISCOUNT_TALK = _words(
+    r"%", r"\bper ?cents?\b", r"\bdiscount\w*", r"\boffers?\b", r"\b(?:sales?|deals?|promo\w*|savings?|save)\b",
+    r"\b\w+ off\b", r"\bcheck ?out\b", r"\btill\b", r"\bappl(?:y|ies|ied|ying)\b", r"\bredeem\w*",
+    r"\bclaim\w*", r"\b(?:your|the) account\b", r"\bcodes?\b",
+)
+ASKS_FOR_REPLY = _words(
+    r"\brepl(?:y|ies|ied|ying)\b", r"\brespond\w*", r"\bwrite (?:to|back)\b", r"\b(?:let|tell) us\b",
+    r"\bget in touch\b", r"\b(?:contact|email|message) us\b", r"\bdrop us\b", r"\bhear (?:from|back)\b",
+)
+TIME_TOGETHER = _words(
+    r"\byears?\b", r"\bdecades?\b", r"\bover the (?:months|time)\b", r"\blong[\s-]*(?:time|standing)\b",
+    r"\ball (?:this|these|that|those) (?:time|months)\b", r"\b(?:since|from) (?:the )?(?:start|beginning|day one)\b",
+    r"\b(?:history|relationship|together)\b",
+)
+PRODUCTS_OR_STOCK = _words(
+    r"\bnew(?:est|ly)?\b", r"\barriv\w*", r"\b(?:re)?stock\w*", r"\bcollections?\b", r"\branges?\b",
+    r"\blaunch\w*", r"\bproducts?\b", r"\bitems?\b", r"\bselection\b", r"\blatest\b", r"\bjust (?:in|landed|added)\b",
+    r"\bback in\b", r"\bseason\w*", r"\bfavou?rites?\b",
+)
+STYLE_WORDS = _words(r"\btruly\b", r"\bincredibl\w*", r"\bjourneys?\b", r"\bcommunity\b")
+
 
 def _found(pattern: re.Pattern, text: str) -> list[str]:
     return [match.group() for match in pattern.finditer(text)]
 
 
-def check_draft(subject: str, body: str, buyer_type: BuyerType, days_quiet: int) -> list[str]:
-    """Return the problems in plain words. An empty list means the draft is fine."""
+def check_draft(
+    subject: str, message: str, buyer_type: BuyerType, days_quiet: int, body: str | None = None
+) -> list[str]:
+    """Return the problems in plain words. An empty list means the draft is fine.
+
+    message is the part the LLM (or a person) wrote. body is the whole email, built from it if not given.
+    """
+    if body is None:
+        body = build_body(message)
     problems = []
 
     # NFKC turns look-alike characters into normal ones, such as a wide percent sign.
@@ -102,7 +136,37 @@ def check_draft(subject: str, body: str, buyer_type: BuyerType, days_quiet: int)
 
     if "\n" in subject or "\r" in subject:
         problems.append("the subject has more than one line")
-    for name, value, (low, high) in (("subject", subject, SUBJECT_LENGTH), ("body", body, BODY_LENGTH)):
+    for name, value, (low, high) in (("subject", subject, SUBJECT_LENGTH), ("message", message, MESSAGE_LENGTH)):
         if not low <= len(value.strip()) <= high:
             problems.append(f"the {name} has {len(value.strip())} characters, allowed is {low} to {high}")
+
+    # The fixed lines come from the code, once each
+    for name, line in (("offer", OFFER_LINE), ("opt-out", OPT_OUT_LINE)):
+        if body.count(line) != 1:
+            problems.append(f"the {name} line must appear exactly once, found {body.count(line)}")
+
+    problems += check_message(message)
+    return problems
+
+
+def check_message(message: str) -> list[str]:
+    """Rules for the part the LLM writes: only the feeling, no facts."""
+    text = " ".join(unicodedata.normalize("NFKC", message).split())
+    problems = []
+    sentences = re.findall(r"[^.!?]+[.!?]+", text)
+    low, high = MESSAGE_SENTENCES
+    if not low <= len(sentences) <= high or not text.endswith((".", "!", "?")):
+        problems.append(f"the message must be {low} or {high} full sentences, found {len(sentences)}")
+    if "{" in text or "}" in text:
+        problems.append("the message has a placeholder, the code adds the greeting")
+    for pattern, what in (
+        (GREETING_OR_SIGN_OFF, "greeting or sign-off in the message, the code adds them"),
+        (DISCOUNT_TALK, "the message talks about the discount or how to use it, the code adds the offer line"),
+        (ASKS_FOR_REPLY, "the message asks the customer to reply or get in touch"),
+        (TIME_TOGETHER, "a claim about time together"),
+        (PRODUCTS_OR_STOCK, "a claim about products, new arrivals or stock"),
+        (STYLE_WORDS, "words to avoid"),
+    ):
+        if words := _found(pattern, text):
+            problems.append(f"{what}: {', '.join(words)}")
     return problems

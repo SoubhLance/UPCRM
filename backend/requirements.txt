@@ -12,3 +12,4 @@ httpx
 pandas
 openpyxl
 langgraph
+langgraph-checkpoint-sqlite

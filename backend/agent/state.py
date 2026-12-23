@@ -17,8 +17,9 @@ class PickedCustomer(TypedDict):
 class Draft(TypedDict):
     customer_id: int
     subject: str
-    body: str  # contains {{first_name}}, never a real name
-    source: Literal["llm", "template"]
+    message: str  # the 2 or 3 sentences the LLM (or a person) wrote
+    body: str  # the whole email, built by code from the message. Has {{first_name}}, never a real name
+    source: Literal["llm", "template", "edited"]
     provider: str  # "Gemini" or "Groq", empty for the template
     attempts: int  # 1, or 2 after a redraft
 
@@ -28,9 +29,15 @@ class Problem(TypedDict):
     problems: list[str]
 
 
+class Decision(TypedDict):
+    customer_id: int
+    decision: Literal["approved", "rejected"]
+    reason: str  # why it was rejected, empty when approved
+
+
 class WinBackState(TypedDict):
     customers: list[PickedCustomer]  # filled by pick
     drafts: list[Draft]  # filled by draft
     problems: list[Problem]  # filled by check, only for drafts that failed
-    decisions: list[dict]  # filled by approve (stage 3)
+    decisions: list[Decision]  # filled by approve, one per draft
     results: list[dict]  # filled by send (stage 4)
