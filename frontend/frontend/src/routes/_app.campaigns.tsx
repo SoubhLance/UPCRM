@@ -1,82 +1,88 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import {
+  createFileRoute,
+  Link,
+  Outlet,
+  useChildMatches,
+  useNavigate,
+} from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { motion } from "framer-motion";
 import { Megaphone } from "lucide-react";
-import { Skeleton } from "@/components/ui/skeleton";
 import StatusBadge from "@/components/cards/StatusBadge";
+import DataTable, { type Column } from "@/components/DataTable";
+import PageHeader from "@/components/PageHeader";
+import SimulatedNote from "@/components/SimulatedNote";
+import { Button } from "@/components/ui/button";
+import { useAuth } from "@/context/AuthContext";
 import { getCampaigns } from "@/lib/api/campaigns";
+import { channelLabel, formatNumber, humanize, percent } from "@/lib/format";
+import type { Campaign } from "@/types";
 
 export const Route = createFileRoute("/_app/campaigns")({
-  component: CampaignsList,
+  component: CampaignsPage,
 });
 
+const rate = (part: number, c: Campaign) =>
+  c.sent_count ? `${percent(part, c.sent_count)}%` : "None";
+
+const COLUMNS: Column<Campaign>[] = [
+  { header: "Campaign", cell: (c) => c.campaign_name },
+  { header: "Status", cell: (c) => <StatusBadge status={c.status} /> },
+  { header: "Audience", from: "md", cell: (c) => (c.segment ? humanize(c.segment) : "None") },
+  { header: "Channel", from: "lg", cell: (c) => channelLabel(c.channel) },
+  { header: "Sent", from: "sm", align: "right", cell: (c) => formatNumber(c.sent_count) },
+  { header: "Delivered", from: "lg", align: "right", cell: (c) => rate(c.delivered_count, c) },
+  { header: "Opened", from: "sm", align: "right", cell: (c) => rate(c.opened_count, c) },
+  { header: "Clicked", from: "md", align: "right", cell: (c) => rate(c.clicked_count, c) },
+  { header: "Failed", from: "lg", align: "right", cell: (c) => formatNumber(c.failed_count) },
+];
+
+/** /campaigns/$id is a child of this route, so its page is shown in the Outlet. */
+function CampaignsPage() {
+  const detailIsOpen = useChildMatches().length > 0;
+  return detailIsOpen ? <Outlet /> : <CampaignsList />;
+}
+
 function CampaignsList() {
+  const { user } = useAuth();
   const navigate = useNavigate();
-  const { data: campaigns = [], isLoading } = useQuery({
-    queryKey: ["campaigns"], queryFn: getCampaigns, retry: false,
+  const query = useQuery({
+    queryKey: ["campaigns"],
+    queryFn: getCampaigns,
+    retry: false,
+    // Follow running campaigns until they end
+    refetchInterval: (q) => (q.state.data?.some((c) => c.status === "running") ? 2000 : false),
   });
+  const start = user?.role === "admin" && (
+    <Button asChild className="h-11 px-5">
+      <Link to="/inactive">Start a campaign</Link>
+    </Button>
+  );
 
   return (
     <div className="space-y-6">
-      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight flex items-center gap-2">
-          <Megaphone className="text-primary" size={26} /> Campaigns
-        </h1>
-        <p className="text-sm text-muted-foreground mt-1">Track and manage all your marketing campaigns.</p>
-      </motion.div>
-
-      <motion.div
-        initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
-        className="card-elevated rounded-2xl bg-card border border-border overflow-hidden"
-      >
-        {isLoading ? (
-          <div className="p-6 space-y-3">
-            {Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-12 rounded-lg" />)}
-          </div>
-        ) : campaigns.length === 0 ? (
-          <div className="p-12 text-center text-sm text-muted-foreground">No campaigns yet.</div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-secondary/60 border-b border-border">
-                <tr className="text-left">
-                  <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider text-muted-foreground">ID</th>
-                  <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider text-muted-foreground">Campaign</th>
-                  <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider text-muted-foreground">Segment</th>
-                  <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider text-muted-foreground">Channel</th>
-                  <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider text-muted-foreground">Status</th>
-                  <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider text-muted-foreground text-right">Sent</th>
-                  <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider text-muted-foreground text-right">Delivered</th>
-                  <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider text-muted-foreground text-right">Opened</th>
-                  <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider text-muted-foreground text-right">Clicked</th>
-                  <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider text-muted-foreground text-right">Failed</th>
-                </tr>
-              </thead>
-              <tbody>
-                {campaigns.map((c, i) => (
-                  <motion.tr
-                    key={c.campaign_id}
-                    initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: i * 0.025 }}
-                    onClick={() => navigate({ to: "/campaigns/$id", params: { id: String(c.campaign_id) } })}
-                    className="border-b border-border/50 last:border-0 hover:bg-secondary/40 cursor-pointer"
-                  >
-                    <td className="px-4 py-3 text-muted-foreground tabular-nums">#{c.campaign_id}</td>
-                    <td className="px-4 py-3 font-medium">{c.campaign_name}</td>
-                    <td className="px-4 py-3 text-muted-foreground">{c.segment || "—"}</td>
-                    <td className="px-4 py-3 text-muted-foreground">{c.channel || "—"}</td>
-                    <td className="px-4 py-3"><StatusBadge status={c.status} /></td>
-                    <td className="px-4 py-3 text-right tabular-nums">{c.sent_count}</td>
-                    <td className="px-4 py-3 text-right tabular-nums text-emerald-600">{c.delivered_count}</td>
-                    <td className="px-4 py-3 text-right tabular-nums text-amber-600">{c.opened_count}</td>
-                    <td className="px-4 py-3 text-right tabular-nums text-violet-600">{c.clicked_count}</td>
-                    <td className="px-4 py-3 text-right tabular-nums text-red-600">{c.failed_count}</td>
-                  </motion.tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </motion.div>
+      <PageHeader
+        title="Campaigns"
+        description="Try out campaigns and see simulated results. Drafts wait here until an admin launches them."
+        actions={start}
+      />
+      <SimulatedNote />
+      <section className="card-elevated overflow-hidden rounded-2xl border bg-card">
+        <DataTable
+          label="Campaigns"
+          rows={query.data}
+          columns={COLUMNS}
+          rowKey={(c) => c.campaign_id}
+          onOpen={(c) => navigate({ to: "/campaigns/$id", params: { id: String(c.campaign_id) } })}
+          error={query.error}
+          onRetry={query.refetch}
+          empty={{
+            icon: Megaphone,
+            title: "No campaigns yet",
+            description: "Campaigns for inactive customers show up here.",
+            action: start,
+          }}
+        />
+      </section>
     </div>
   );
 }

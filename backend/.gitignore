@@ -13,7 +13,6 @@ env/
 
 # Databases
 db/*.db
-db/xeno_crm.db
 db/
 
 # IDE files
@@ -32,3 +31,6 @@ __pycache__/
 *.db
 node_modules/
 dist/
+data/raw/
+
+data/processed/

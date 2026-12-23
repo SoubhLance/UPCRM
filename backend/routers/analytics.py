@@ -2,7 +2,8 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from database import get_db
-from models import Customer, Order, Campaign, CampaignEvent
+from models import Customer, Order, Campaign
+from services.segmentation_service import is_inactive
 
 router = APIRouter(tags=["Analytics"])
 
@@ -11,11 +12,11 @@ def get_analytics(db: Session = Depends(get_db)):
     # 1. Total Customers
     total_customers = db.query(Customer).count()
     
-    # 2. Active Customers (days_since_last_order < 90)
-    active_customers = db.query(Customer).filter(Customer.days_since_last_order < 90).count()
-    
-    # 3. Inactive Customers (days_since_last_order >= 90)
-    inactive_customers = total_customers - active_customers
+    # 2. Inactive Customers (one shared definition: more than 90 days)
+    inactive_customers = db.query(Customer).filter(is_inactive()).count()
+
+    # 3. Active Customers (everyone else)
+    active_customers = total_customers - inactive_customers
     
     # 4. Total Campaigns
     total_campaigns = db.query(Campaign).count()
@@ -35,16 +36,15 @@ def get_analytics(db: Session = Depends(get_db)):
         {"name": "Inactive", "value": inactive_customers}
     ]
 
-    # Sales Trend: Line chart (grouped by date)
-    # Take the last 30 dates of orders to make a clean line chart
+    # Sales Trend: revenue per day, for the last 30 days that have orders.
+    # purchase_date is text like "2023-05-03 21:30:02", so the day is its first 10 characters.
+    day = func.substr(Order.purchase_date, 1, 10).label("day")
     sales_trend_query = db.query(
-        Order.purchase_date,
+        day,
         func.sum(Order.total_amount).label("revenue")
-    ).group_by(Order.purchase_date).order_by(Order.purchase_date).all()
+    ).filter(Order.purchase_date.isnot(None)).group_by(day).order_by(day.desc()).limit(30).all()
     
-    sales_trend = [{"date": s[0], "revenue": round(s[1], 2)} for s in sales_trend_query if s[0]]
-    if len(sales_trend) > 30:
-        sales_trend = sales_trend[-30:]
+    sales_trend = [{"date": s[0], "revenue": round(s[1] or 0, 2)} for s in reversed(sales_trend_query)]
 
     # Campaign Performance: Bar chart (last 8 campaigns)
     campaigns = db.query(Campaign).order_by(Campaign.created_at.desc()).limit(8).all()

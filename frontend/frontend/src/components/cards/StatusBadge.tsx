@@ -1,29 +1,69 @@
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Circle,
+  CircleDashed,
+  Clock,
+  XCircle,
+  type LucideIcon,
+} from "lucide-react";
+
 interface StatusBadgeProps {
   status?: string;
   className?: string;
 }
 
-const styles: Record<string, string> = {
-  active: "bg-emerald-500/10 text-emerald-700 ring-emerald-500/30",
-  sent: "bg-sky-500/10 text-sky-700 ring-sky-500/30",
-  delivered: "bg-emerald-500/10 text-emerald-700 ring-emerald-500/30",
-  opened: "bg-amber-500/10 text-amber-700 ring-amber-500/30",
-  clicked: "bg-violet-500/10 text-violet-700 ring-violet-500/30",
-  failed: "bg-red-500/10 text-red-700 ring-red-500/30",
-  draft: "bg-slate-500/10 text-slate-700 ring-slate-500/30",
-  pending: "bg-amber-500/10 text-amber-700 ring-amber-500/30",
-  completed: "bg-emerald-500/10 text-emerald-700 ring-emerald-500/30",
-  running: "bg-primary/10 text-primary ring-primary/30",
-  paused: "bg-slate-500/10 text-slate-700 ring-slate-500/30",
+const SUCCESS = { style: "bg-success-soft text-success", icon: CheckCircle2 };
+const WARNING = { style: "bg-warning-soft text-warning", icon: AlertTriangle };
+const ERROR = { style: "bg-destructive-soft text-destructive", icon: XCircle };
+const INFO = { style: "bg-info-soft text-info", icon: Clock };
+const DRAFT = { style: "bg-secondary text-muted-foreground", icon: CircleDashed };
+const PLAIN = { style: "bg-secondary text-foreground", icon: Circle };
+
+// The icon and the word say the same as the colour, so colour is never the only sign.
+const STATUSES: Record<string, { style: string; icon: LucideIcon }> = {
+  active: SUCCESS,
+  completed: SUCCESS,
+  delivered: SUCCESS,
+  opened: SUCCESS,
+  clicked: SUCCESS,
+  pending: WARNING,
+  at_risk: WARNING,
+  failed: ERROR,
+  churned: ERROR,
+  running: INFO,
+  sent: INFO,
+  draft: DRAFT,
+  // Win-back runs
+  working: INFO,
+  waiting: WARNING,
+  stopped: ERROR,
+  finished: SUCCESS,
+  cancelled: DRAFT,
+  // Win-back emails
+  approved: SUCCESS,
+  dry_run: DRAFT,
+  skipped: DRAFT,
+  refused: ERROR,
+  unknown: WARNING,
+  // Offer templates
+  archived: DRAFT,
+  expired: WARNING,
+  // Risk
+  high: ERROR,
+  medium: WARNING,
 };
 
 export default function StatusBadge({ status, className = "" }: StatusBadgeProps) {
-  const key = (status || "draft").toLowerCase();
-  const style = styles[key] || styles.draft;
+  if (!status) return <span className="text-muted-foreground">None</span>;
+  const { style, icon: Icon } = STATUSES[status.toLowerCase()] ?? PLAIN;
+  const text = status.replace(/_/g, " ");
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset ${style} ${className}`}>
-      <span className="size-1.5 rounded-full bg-current opacity-70" />
-      {status || "—"}
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium whitespace-nowrap ${style} ${className}`}
+    >
+      <Icon size={13} strokeWidth={2.25} aria-hidden="true" />
+      {text.charAt(0).toUpperCase() + text.slice(1)}
     </span>
   );
 }

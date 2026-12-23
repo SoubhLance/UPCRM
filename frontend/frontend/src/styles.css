@@ -42,79 +42,86 @@
   --color-sidebar-accent: var(--sidebar-accent);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
+  --color-primary-hover: var(--primary-hover);
+  --color-success-soft: var(--success-soft);
+  --color-warning-soft: var(--warning-soft);
+  --color-destructive-soft: var(--destructive-soft);
+  --color-info-soft: var(--info-soft);
+  --color-stone: var(--stone);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-chart-grid: var(--chart-grid);
 
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-sans: "Hanken Grotesk", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
 }
 
+/* Every colour of the app is defined here. Components use the names, never hex values.
+   Text pairs meet WCAG AA (4.5:1), and control borders meet 3:1. */
 :root {
-  --radius: 0.875rem;
+  --radius: 0.75rem;
 
   /* Surfaces */
-  --background: oklch(0.985 0.005 250);          /* slate-50ish */
-  --foreground: oklch(0.18 0.03 260);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.18 0.03 260);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.18 0.03 260);
+  --background: #f4eee4; /* cream */
+  --foreground: #0a0e11; /* ink */
+  --card: #fcfaf6;
+  --card-foreground: #0a0e11;
+  --popover: #fcfaf6;
+  --popover-foreground: #0a0e11;
+  --secondary: #ede4d6;
+  --secondary-foreground: #0a0e11;
+  --muted: #ede4d6;
+  --muted-foreground: #5c5549;
+  --accent: #e7d8c4; /* sand: hover and selected */
+  --accent-foreground: #0a0e11;
+  --stone: #b9b1a1;
 
-  /* Brand */
-  --primary: oklch(0.55 0.22 260);               /* #2563EB blue */
-  --primary-foreground: oklch(0.99 0 0);
+  /* Bronze: main actions, links, focus */
+  --primary: #75481c;
+  --primary-hover: #5e3812;
+  --primary-foreground: #fcfaf6;
+  --ring: #75481c;
 
-  --secondary: oklch(0.965 0.008 250);
-  --secondary-foreground: oklch(0.22 0.03 260);
+  /* Thin decorative lines, and stronger borders for form fields */
+  --border: #ddd2c1;
+  --input: #8c8270;
 
-  --muted: oklch(0.965 0.008 250);
-  --muted-foreground: oklch(0.52 0.02 260);
+  /* Status: used only for state, always next to a word or an icon */
+  --success: #22633c;
+  --success-foreground: #fcfaf6;
+  --success-soft: #d6e8d8;
+  --warning: #6b5200;
+  --warning-foreground: #fcfaf6;
+  --warning-soft: #f7e59b;
+  --destructive: #a1241c;
+  --destructive-foreground: #fcfaf6;
+  --destructive-soft: #f8dad4;
+  --info: #23566f;
+  --info-foreground: #fcfaf6;
+  --info-soft: #d5e5ec;
 
-  --accent: oklch(0.82 0.16 85);                 /* #F6C344 gold */
-  --accent-foreground: oklch(0.22 0.05 80);
+  /* Charts: fixed order, checked for colour blindness */
+  --chart-1: #9c5d1f;
+  --chart-2: #007a99;
+  --chart-3: #bf8420;
+  --chart-4: #93457a;
+  --chart-5: #5f8430;
+  --chart-grid: #e6dccd;
 
-  --destructive: oklch(0.62 0.23 27);
-  --destructive-foreground: oklch(0.99 0 0);
+  /* Sidebar */
+  --sidebar: #f9f5ee;
+  --sidebar-foreground: #0a0e11;
+  --sidebar-accent: #e7d8c4;
+  --sidebar-accent-foreground: #0a0e11;
+  --sidebar-border: #ddd2c1;
 
-  --success: oklch(0.7 0.17 155);
-  --success-foreground: oklch(0.99 0 0);
-  --warning: oklch(0.82 0.16 85);
-  --warning-foreground: oklch(0.22 0.05 80);
-  --info: oklch(0.7 0.13 230);
-  --info-foreground: oklch(0.99 0 0);
-
-  --border: oklch(0.92 0.01 255);
-  --input: oklch(0.92 0.01 255);
-  --ring: oklch(0.55 0.22 260);
-
-  /* Sidebar — deep navy */
-  --sidebar: oklch(0.22 0.04 260);
-  --sidebar-foreground: oklch(0.95 0.005 250);
-  --sidebar-accent: oklch(0.55 0.22 260);
-  --sidebar-accent-foreground: oklch(0.99 0 0);
-  --sidebar-border: oklch(0.3 0.04 260);
-}
-
-.dark {
-  --background: oklch(0.16 0.02 260);
-  --foreground: oklch(0.97 0.005 250);
-  --card: oklch(0.22 0.03 260);
-  --card-foreground: oklch(0.97 0.005 250);
-  --popover: oklch(0.22 0.03 260);
-  --popover-foreground: oklch(0.97 0.005 250);
-  --primary: oklch(0.65 0.2 260);
-  --primary-foreground: oklch(0.12 0.02 260);
-  --secondary: oklch(0.28 0.03 260);
-  --secondary-foreground: oklch(0.97 0.005 250);
-  --muted: oklch(0.28 0.03 260);
-  --muted-foreground: oklch(0.7 0.02 260);
-  --accent: oklch(0.82 0.16 85);
-  --accent-foreground: oklch(0.18 0.04 80);
-  --border: oklch(1 0 0 / 12%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.65 0.2 260);
-  --sidebar: oklch(0.18 0.03 260);
-  --sidebar-foreground: oklch(0.97 0.005 250);
-  --sidebar-accent: oklch(0.55 0.22 260);
-  --sidebar-accent-foreground: oklch(0.99 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
+  /* Glass curves (decoration only) */
+  --glass-light: #fffdf9;
+  --glass-sand: #e7d8c4;
+  --glass-stone: #b9b1a1;
+  --glass-bronze: #a9733c;
 }
 
 @layer base {
@@ -128,26 +135,26 @@
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
 }
 
-/* Utility classes */
-.gradient-bg {
-  background:
-    radial-gradient(ellipse at top left, oklch(0.45 0.24 265 / 0.9), transparent 50%),
-    radial-gradient(ellipse at bottom right, oklch(0.6 0.22 280 / 0.7), transparent 50%),
-    linear-gradient(135deg, oklch(0.2 0.05 265), oklch(0.15 0.04 270));
-}
-.glass {
-  background: color-mix(in oklab, white 8%, transparent);
-  backdrop-filter: blur(20px) saturate(140%);
-  -webkit-backdrop-filter: blur(20px) saturate(140%);
-  border: 1px solid color-mix(in oklab, white 15%, transparent);
-}
+/* A quiet raised panel */
 .card-elevated {
-  box-shadow:
-    0 1px 2px oklch(0 0 0 / 0.04),
-    0 8px 24px -12px oklch(0.3 0.04 260 / 0.12);
+  box-shadow: 0 1px 2px color-mix(in oklab, var(--foreground) 5%, transparent);
 }
-.glow-primary {
-  box-shadow: 0 0 0 1px var(--color-primary), 0 8px 24px -8px color-mix(in oklab, var(--color-primary) 50%, transparent);
+
+/* For CSS animations. Framer Motion follows the same setting in __root.tsx. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

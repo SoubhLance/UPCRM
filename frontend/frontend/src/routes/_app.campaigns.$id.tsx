@@ -1,125 +1,181 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
-import { motion } from "framer-motion";
-import { Mail, CheckCircle2, Eye, MousePointerClick, AlertTriangle, ArrowLeft } from "lucide-react";
-import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend } from "recharts";
-import { Button } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
-import { Skeleton } from "@/components/ui/skeleton";
-import StatCard from "@/components/cards/StatCard";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { isAxiosError } from "axios";
+import { ArrowLeft, Megaphone, Send } from "lucide-react";
+import { toast } from "sonner";
 import StatusBadge from "@/components/cards/StatusBadge";
-import { getCampaign } from "@/lib/api/campaigns";
+import MessageFunnel from "@/components/charts/MessageFunnel";
+import PageHeader from "@/components/PageHeader";
+import Panel from "@/components/Panel";
+import SimulatedNote from "@/components/SimulatedNote";
+import { EmptyState, ErrorState } from "@/components/StateMessage";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useAuth } from "@/context/AuthContext";
+import { getCampaign, launchCampaign } from "@/lib/api/campaigns";
+import { apiErrorMessage } from "@/lib/api/client";
+import { channelLabel, formatDay, humanize } from "@/lib/format";
+import type { Campaign } from "@/types";
 
 export const Route = createFileRoute("/_app/campaigns/$id")({
   component: CampaignDetails,
 });
 
-const COLORS = ["#10B981", "#F59E0B", "#8B5CF6", "#EF4444"];
-
 function CampaignDetails() {
   const { id } = Route.useParams();
-  const navigate = useNavigate();
-  const { data: c, isLoading } = useQuery({
-    queryKey: ["campaign", id], queryFn: () => getCampaign(Number(id)), enabled: !!id, retry: false,
+  const query = useQuery({
+    queryKey: ["campaigns", id],
+    queryFn: () => getCampaign(Number(id)),
+    retry: false,
+    // Follow a running campaign until it is completed or failed
+    refetchInterval: (q) => (q.state.data?.status === "running" ? 2000 : false),
   });
 
-  if (isLoading) {
-    return (
-      <div className="space-y-6">
-        <Skeleton className="h-10 w-64 rounded-lg" />
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-          {Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-28 rounded-2xl" />)}
-        </div>
-      </div>
-    );
-  }
-  if (!c) {
-    return (
-      <div className="text-center py-20">
-        <p className="text-muted-foreground">Campaign not found</p>
-        <Button variant="outline" className="mt-4" onClick={() => navigate({ to: "/campaigns" })}>Back to Campaigns</Button>
-      </div>
-    );
-  }
-
-  const total = c.sent_count || 1;
-  const pieData = [
-    { name: "Delivered", value: c.delivered_count },
-    { name: "Opened", value: c.opened_count },
-    { name: "Clicked", value: c.clicked_count },
-    { name: "Failed", value: c.failed_count },
-  ].filter((d) => d.value > 0);
-
-  const metrics = [
-    { label: "Sent", value: c.sent_count, pct: 100 },
-    { label: "Delivered", value: c.delivered_count, pct: (c.delivered_count / total) * 100 },
-    { label: "Opened", value: c.opened_count, pct: (c.opened_count / total) * 100 },
-    { label: "Clicked", value: c.clicked_count, pct: (c.clicked_count / total) * 100 },
-    { label: "Failed", value: c.failed_count, pct: (c.failed_count / total) * 100 },
-  ];
+  // 422 means that the address does not contain a number
+  const notFound =
+    isAxiosError(query.error) && [404, 422].includes(query.error.response?.status ?? 0);
 
   return (
     <div className="space-y-6">
-      <Button variant="ghost" size="sm" onClick={() => navigate({ to: "/campaigns" })} className="gap-1.5 -ml-2">
-        <ArrowLeft size={16} /> Back to Campaigns
-      </Button>
-
-      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">{c.campaign_name}</h1>
-          <p className="text-sm text-muted-foreground mt-1">{c.channel} · {c.segment}</p>
+      <Link
+        to="/campaigns"
+        className="-mt-2 inline-flex min-h-11 items-center gap-1.5 rounded-md text-sm font-medium text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <ArrowLeft size={16} aria-hidden="true" /> All campaigns
+      </Link>
+      {query.isPending ? (
+        <div role="status" aria-label="Loading campaign" className="space-y-6">
+          <Skeleton className="h-32 rounded-2xl" />
+          <Skeleton className="h-44 rounded-2xl" />
         </div>
-        <StatusBadge status={c.status} />
-      </motion.div>
-
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-        <StatCard label="Sent" value={c.sent_count} icon={Mail} tone="info" delay={0} />
-        <StatCard label="Delivered" value={c.delivered_count} icon={CheckCircle2} tone="success" delay={0.05} />
-        <StatCard label="Opened" value={c.opened_count} icon={Eye} tone="warning" delay={0.1} />
-        <StatCard label="Clicked" value={c.clicked_count} icon={MousePointerClick} tone="primary" delay={0.15} />
-        <StatCard label="Failed" value={c.failed_count} icon={AlertTriangle} tone="danger" delay={0.2} />
-      </div>
-
-      <div className="grid lg:grid-cols-2 gap-6">
-        <div className="card-elevated rounded-2xl bg-card border border-border p-6">
-          <h3 className="text-sm font-semibold mb-4">Funnel Progress</h3>
-          <div className="space-y-4">
-            {metrics.map((m) => (
-              <div key={m.label}>
-                <div className="flex items-center justify-between text-sm mb-1.5">
-                  <span className="font-medium">{m.label}</span>
-                  <span className="text-muted-foreground tabular-nums">{m.value} ({m.pct.toFixed(1)}%)</span>
-                </div>
-                <Progress value={m.pct} className="h-2" />
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="card-elevated rounded-2xl bg-card border border-border p-6">
-          <h3 className="text-sm font-semibold mb-4">Outcome Breakdown</h3>
-          {pieData.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-8 text-center">No data yet</p>
+      ) : query.isError ? (
+        <section className="card-elevated rounded-2xl border bg-card">
+          {notFound ? (
+            <EmptyState icon={Megaphone} title="This campaign does not exist" />
           ) : (
-            <ResponsiveContainer width="100%" height={260}>
-              <PieChart>
-                <Pie data={pieData} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={55} outerRadius={95} paddingAngle={3}>
-                  {pieData.map((_, i) => <Cell key={i} fill={COLORS[i]} />)}
-                </Pie>
-                <Tooltip />
-                <Legend />
-              </PieChart>
-            </ResponsiveContainer>
+            <ErrorState
+              title="The campaign could not be loaded"
+              message={apiErrorMessage(query.error, "Something went wrong on the server.")}
+              onRetry={query.refetch}
+            />
           )}
-        </div>
-      </div>
-
-      {c.message && (
-        <div className="card-elevated rounded-2xl bg-card border border-border p-6">
-          <h3 className="text-sm font-semibold mb-2">Message Preview</h3>
-          <p className="text-sm text-muted-foreground leading-relaxed">{c.message}</p>
-        </div>
+        </section>
+      ) : (
+        <Details campaign={query.data} />
       )}
     </div>
+  );
+}
+
+function Details({ campaign: c }: { campaign: Campaign }) {
+  const { user } = useAuth();
+  const isDraft = c.status === "draft";
+  return (
+    <>
+      <PageHeader
+        title={c.campaign_name}
+        description={
+          c.status === "running"
+            ? "The simulation is running. This page updates by itself."
+            : undefined
+        }
+        actions={
+          <div className="flex items-center gap-3">
+            <StatusBadge status={c.status} />
+            {isDraft && user?.role === "admin" && <LaunchButton campaign={c} />}
+          </div>
+        }
+      />
+      <SimulatedNote />
+      <Panel title="Results" note="Simulated">
+        {c.sent_count === 0 ? (
+          <EmptyState
+            icon={Send}
+            title={isDraft ? "Not sent yet" : "No messages sent"}
+            description={
+              isDraft
+                ? "Read the message below. An admin can launch the campaign when it is ready."
+                : undefined
+            }
+          />
+        ) : (
+          <MessageFunnel
+            sent={c.sent_count}
+            delivered={c.delivered_count}
+            opened={c.opened_count}
+            clicked={c.clicked_count}
+            failed={c.failed_count}
+          />
+        )}
+      </Panel>
+      <div className="grid gap-6 lg:grid-cols-3">
+        <Panel title="Message" className="lg:col-span-2">
+          <p className="max-w-prose leading-relaxed break-words whitespace-pre-line">{c.message}</p>
+        </Panel>
+        <Panel title="Details">
+          <dl className="-my-3 divide-y text-sm">
+            {[
+              ["Audience", c.segment ? humanize(c.segment) : "None"],
+              ["Channel", channelLabel(c.channel)],
+              ["Created", c.created_at ? formatDay(c.created_at, true) : "Unknown"],
+            ].map(([label, value]) => (
+              <div key={label} className="flex justify-between gap-4 py-3">
+                <dt className="text-muted-foreground">{label}</dt>
+                <dd className="text-right font-medium">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </Panel>
+      </div>
+    </>
+  );
+}
+
+function LaunchButton({ campaign }: { campaign: Campaign }) {
+  const queryClient = useQueryClient();
+  const launch = useMutation({
+    mutationFn: () => launchCampaign(campaign.campaign_id),
+    onSuccess: () => toast.success("Campaign started"),
+    onError: (err) => toast.error(apiErrorMessage(err, "The campaign could not be launched")),
+    // Also after an error: someone else may have launched it already
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ["campaigns"] });
+      queryClient.invalidateQueries({ queryKey: ["analytics"] });
+    },
+  });
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <Button className="h-11 px-5" disabled={launch.isPending}>
+          {launch.isPending ? "Launching…" : "Launch"}
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Launch this campaign?</AlertDialogTitle>
+          <AlertDialogDescription>
+            "{campaign.campaign_name}" starts right away and cannot be stopped. Delivery is
+            simulated, so no customer gets a real message.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel className="h-11">Cancel</AlertDialogCancel>
+          <AlertDialogAction className="h-11" onClick={() => launch.mutate()}>
+            Launch campaign
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

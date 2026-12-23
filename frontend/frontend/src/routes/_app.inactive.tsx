@@ -1,167 +1,255 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { motion } from "framer-motion";
-import { AlertTriangle, Megaphone, Search } from "lucide-react";
-import { Input } from "@/components/ui/input";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, UserCheck } from "lucide-react";
+import CustomerDialog from "@/components/CustomerDialog";
+import DataTable, { Pager, type Column } from "@/components/DataTable";
+import { SearchField } from "@/components/Filters";
+import PageHeader from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Badge } from "@/components/ui/badge";
-import { getCustomers } from "@/lib/api/customers";
-import { createCampaign } from "@/lib/api/campaigns";
+import { useAuth } from "@/context/AuthContext";
 import { useNotifications } from "@/context/NotificationContext";
-import { toast } from "sonner";
+import { useAnalytics } from "@/hooks/use-analytics";
+import { useDebounced } from "@/hooks/use-debounced";
+import { createCampaign } from "@/lib/api/campaigns";
+import { apiErrorMessage } from "@/lib/api/client";
+import { getCustomers } from "@/lib/api/customers";
+import { channelLabel, formatMoney, formatNumber } from "@/lib/format";
+import type { Customer } from "@/types";
 
 export const Route = createFileRoute("/_app/inactive")({
   component: InactivePage,
 });
 
-function InactivePage() {
-  const queryClient = useQueryClient();
-  const { addNotification } = useNotifications();
-  const [search, setSearch] = useState("");
-  const [showCreate, setShowCreate] = useState(false);
-  const [campaignName, setCampaignName] = useState("Re-engagement Campaign");
-  const [channel, setChannel] = useState("Email");
-  const [message, setMessage] = useState("We miss you! Come back and get 10% off your next order.");
+const PAGE_SIZE = 20;
+const SEGMENT = "inactive_customers";
+/** The backend sends one campaign to at most this many customers. */
+const MAX_AUDIENCE = 100;
 
-  const { data: customers = [], isLoading } = useQuery({
-    queryKey: ["inactive-customers"],
-    queryFn: () => getCustomers({ days_inactive_min: 90, limit: 100 }),
+const COLUMNS: Column<Customer>[] = [
+  { header: "Name", cell: (c) => c.name },
+  {
+    header: "Email",
+    from: "lg",
+    cell: (c) => <span className="text-muted-foreground">{c.email_addr}</span>,
+  },
+  { header: "Favorite category", from: "md", cell: (c) => c.favorite_category },
+  { header: "Spent", align: "right", cell: (c) => formatMoney(c.total_spent) },
+  {
+    header: "Without an order",
+    align: "right",
+    cell: (c) => `${formatNumber(c.days_since_last_order)} days`,
+  },
+];
+
+function InactivePage() {
+  const { user } = useAuth();
+  const analytics = useAnalytics();
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
+  const [selected, setSelected] = useState<Customer | null>(null);
+  const [creating, setCreating] = useState(false);
+  const term = useDebounced(search.trim());
+
+  const query = useQuery({
+    queryKey: ["customers", "inactive", term, page],
+    queryFn: () =>
+      getCustomers({
+        segment: SEGMENT,
+        search: term || undefined,
+        limit: PAGE_SIZE,
+        offset: page * PAGE_SIZE,
+      }),
+    placeholderData: keepPreviousData,
     retry: false,
   });
 
-  const mutation = useMutation({
-    mutationFn: createCampaign,
-    onSuccess: (data) => {
-      toast.success("Campaign launched successfully!");
-      addNotification({
-        title: "Campaign Launched",
-        message: `"${data.campaign_name}" targeting ${customers.length} inactive customers`,
-        type: "success",
-      });
-      queryClient.invalidateQueries({ queryKey: ["campaigns"] });
-      setShowCreate(false);
-    },
-    onError: () => toast.error("Failed to create campaign"),
-  });
-
-  const filtered = customers.filter((c) =>
-    !search || [c.name, c.email_addr].some((f) => f?.toLowerCase().includes(search.toLowerCase())),
-  );
+  const total = analytics.data?.kpis.inactive_customers;
 
   return (
     <div className="space-y-6">
-      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Inactive Customers</h1>
-        <p className="text-sm text-muted-foreground mt-1">Customers who haven't ordered in 90+ days.</p>
-      </motion.div>
-
-      <motion.div
-        initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
-        className="card-elevated rounded-2xl p-6 bg-gradient-to-br from-red-500/5 via-card to-amber-500/5 border border-red-500/20 flex flex-wrap items-center gap-4 justify-between"
-      >
-        <div className="flex items-center gap-4 min-w-0">
-          <div className="grid h-14 w-14 place-items-center rounded-2xl bg-red-500/10 text-red-600">
-            <AlertTriangle size={26} />
-          </div>
-          <div>
-            <p className="text-xs font-semibold text-red-600 uppercase tracking-wider">Customers at risk of churn</p>
-            <p className="text-3xl font-bold tracking-tight mt-1">{customers.length.toLocaleString()}</p>
-          </div>
-        </div>
-        <Button size="lg" onClick={() => setShowCreate(true)} className="rounded-xl gap-2 shadow-lg shadow-primary/20">
-          <Megaphone size={16} /> Re-engage Customers
-        </Button>
-      </motion.div>
-
-      <div className="card-elevated rounded-2xl bg-card border border-border p-4">
-        <div className="relative">
-          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-          <Input placeholder="Search inactive customers…" value={search} onChange={(e) => setSearch(e.target.value)} className="pl-9 h-10 rounded-xl" />
-        </div>
-      </div>
-
-      <div className="card-elevated rounded-2xl bg-card border border-border overflow-hidden">
-        {isLoading ? (
-          <div className="p-6 space-y-3">
-            {Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-12 rounded-lg" />)}
-          </div>
-        ) : filtered.length === 0 ? (
-          <div className="p-12 text-center text-sm text-muted-foreground">🎉 No inactive customers</div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-secondary/60 border-b border-border">
-                <tr className="text-left">
-                  <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider text-muted-foreground">Name</th>
-                  <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider text-muted-foreground">Email</th>
-                  <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider text-muted-foreground text-right">Spent</th>
-                  <th className="px-4 py-3 font-semibold text-xs uppercase tracking-wider text-muted-foreground text-right">Inactive</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.map((c, i) => (
-                  <motion.tr
-                    key={c.customer_id}
-                    initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: i * 0.02 }}
-                    className="border-b border-border/50 last:border-0 hover:bg-secondary/40"
-                  >
-                    <td className="px-4 py-3 font-medium">{c.name}</td>
-                    <td className="px-4 py-3 text-muted-foreground">{c.email_addr}</td>
-                    <td className="px-4 py-3 text-right tabular-nums">${c.total_spent?.toLocaleString()}</td>
-                    <td className="px-4 py-3 text-right">
-                      <Badge variant="outline" className="border-red-500/30 text-red-600 bg-red-500/5">{c.days_since_last_order}d</Badge>
-                    </td>
-                  </motion.tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+      <PageHeader
+        title="Inactive customers"
+        description={`${total === undefined ? "Customers" : `${formatNumber(total)} customers`} without an order for more than 90 days.`}
+        actions={
+          user?.role === "admin" && (
+            <Button className="h-11 px-5" onClick={() => setCreating(true)} disabled={!total}>
+              Start a campaign
+            </Button>
+          )
+        }
+      />
+      <SearchField
+        value={search}
+        onChange={(value) => {
+          setSearch(value);
+          setPage(0);
+        }}
+        label={user?.role === "admin" ? "Search by name, email or phone" : "Search by name"}
+      />
+      <section className="card-elevated overflow-hidden rounded-2xl border bg-card">
+        <DataTable
+          label="Inactive customers"
+          rows={query.data}
+          columns={COLUMNS}
+          rowKey={(c) => c.customer_id}
+          onOpen={setSelected}
+          error={query.error}
+          onRetry={query.refetch}
+          empty={{
+            icon: UserCheck,
+            title: term ? "No inactive customer found" : "No inactive customers",
+            description: term
+              ? "Try another search."
+              : "Everyone has ordered in the last 90 days, or there is no data yet.",
+          }}
+        />
+        {query.data && !query.isError && (
+          <Pager page={page} onPage={setPage} count={query.data.length} pageSize={PAGE_SIZE} />
         )}
-      </div>
-
-      <Dialog open={showCreate} onOpenChange={setShowCreate}>
-        <DialogContent className="max-w-md rounded-2xl">
-          <DialogHeader><DialogTitle>Create Re-engagement Campaign</DialogTitle></DialogHeader>
-          <div className="space-y-4 mt-2">
-            <div>
-              <Label className="text-xs uppercase tracking-wider text-muted-foreground">Campaign Name</Label>
-              <Input value={campaignName} onChange={(e) => setCampaignName(e.target.value)} className="mt-1.5 h-10 rounded-xl" />
-            </div>
-            <div>
-              <Label className="text-xs uppercase tracking-wider text-muted-foreground">Channel</Label>
-              <Select value={channel} onValueChange={setChannel}>
-                <SelectTrigger className="mt-1.5 h-10 rounded-xl"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="Email">Email</SelectItem>
-                  <SelectItem value="SMS">SMS</SelectItem>
-                  <SelectItem value="Push">Push</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <Label className="text-xs uppercase tracking-wider text-muted-foreground">Message</Label>
-              <Textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={3} className="mt-1.5 rounded-xl" />
-            </div>
-            <p className="text-xs text-muted-foreground">Targeting <span className="font-semibold text-foreground">{customers.length}</span> inactive customers.</p>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setShowCreate(false)}>Cancel</Button>
-            <Button
-              onClick={() => mutation.mutate({
-                campaign_name: campaignName, channel, message, segment: "Churned",
-                customer_ids: customers.map((c) => c.customer_id),
-              })}
-              disabled={mutation.isPending}
-            >{mutation.isPending ? "Launching…" : "Launch Campaign"}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      </section>
+      <CustomerDialog customer={selected} onClose={() => setSelected(null)} />
+      <CampaignDialog open={creating} onOpenChange={setCreating} total={total ?? 0} />
     </div>
+  );
+}
+
+interface CampaignDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  total: number;
+}
+
+function CampaignDialog({ open, onOpenChange, total }: CampaignDialogProps) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { addNotification } = useNotifications();
+  const [name, setName] = useState("Win back inactive customers");
+  const [channel, setChannel] = useState("auto");
+  const [message, setMessage] = useState(
+    "Hi {name}, we miss you! Come back and get 10% off your next order from {favorite_category}.",
+  );
+
+  const launch = useMutation({
+    mutationFn: createCampaign,
+    onSuccess: (campaign) => {
+      addNotification({
+        title: "Campaign started",
+        message: campaign.campaign_name,
+        type: "success",
+      });
+      queryClient.invalidateQueries({ queryKey: ["campaigns"] });
+      queryClient.invalidateQueries({ queryKey: ["analytics"] });
+      onOpenChange(false);
+      navigate({ to: "/campaigns/$id", params: { id: String(campaign.campaign_id) } });
+    },
+  });
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    launch.mutate({ campaign_name: name, channel, message, segment: SEGMENT });
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Start a campaign</DialogTitle>
+          <DialogDescription>
+            {total > MAX_AUDIENCE
+              ? `One campaign reaches ${MAX_AUDIENCE} customers. You have ${formatNumber(total)} inactive ones.`
+              : `This reaches ${formatNumber(total)} inactive customers.`}
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={submit} className="space-y-4">
+          <div className="space-y-2">
+            <Label htmlFor="campaign-name">Name</Label>
+            <Input
+              id="campaign-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              required
+              maxLength={255}
+              className="h-11"
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="campaign-channel">Channel</Label>
+            <Select value={channel} onValueChange={setChannel}>
+              <SelectTrigger id="campaign-channel" className="h-11">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {["auto", "email", "sms", "whatsapp"].map((c) => (
+                  <SelectItem key={c} value={c}>
+                    {channelLabel(c)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="campaign-message">Message</Label>
+            <Textarea
+              id="campaign-message"
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              required
+              maxLength={5000}
+              rows={4}
+              aria-describedby="campaign-hint"
+            />
+            <p id="campaign-hint" className="text-xs text-muted-foreground">
+              {
+                "{name}, {favorite_category} and {days_since_last_order} are filled in for each customer."
+              }
+            </p>
+          </div>
+          <p className="rounded-lg bg-info-soft p-3 text-sm text-info">
+            Delivery is simulated for now. No customer gets a real message.
+          </p>
+          {launch.isError && (
+            <p
+              role="alert"
+              className="flex gap-2.5 rounded-lg bg-destructive-soft p-3 text-sm text-destructive"
+            >
+              <AlertTriangle size={18} className="mt-px shrink-0" aria-hidden="true" />
+              {apiErrorMessage(launch.error, "The campaign could not be started.")}
+            </p>
+          )}
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              className="h-11"
+              onClick={() => onOpenChange(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" className="h-11" disabled={launch.isPending}>
+              {launch.isPending ? "Starting…" : "Start campaign"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -15,20 +15,20 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
 
   const addNotification: NotificationContextValue["addNotification"] = (n) => {
-    setNotifications((prev) => [
-      { ...n, id: crypto.randomUUID(), timestamp: new Date(), read: false },
-      ...prev,
-    ].slice(0, 25));
+    setNotifications((prev) =>
+      [{ ...n, id: crypto.randomUUID(), timestamp: new Date(), read: false }, ...prev].slice(0, 25),
+    );
   };
 
-  const markAllRead = () =>
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+  const markAllRead = () => setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
   const clear = () => setNotifications([]);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   return (
-    <NotificationContext.Provider value={{ notifications, addNotification, markAllRead, clear, unreadCount }}>
+    <NotificationContext.Provider
+      value={{ notifications, addNotification, markAllRead, clear, unreadCount }}
+    >
       {children}
     </NotificationContext.Provider>
   );

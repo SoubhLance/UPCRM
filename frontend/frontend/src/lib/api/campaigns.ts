@@ -16,13 +16,20 @@ export async function createCampaign(payload: CampaignCreate): Promise<Campaign>
   return data;
 }
 
+export async function launchCampaign(id: number): Promise<Campaign> {
+  const { data } = await api.post<Campaign>(`/campaigns/${id}/launch`);
+  return data;
+}
+
 export interface CampaignEventsQuery {
   search?: string;
   limit?: number;
   offset?: number;
 }
 
-export async function getCampaignEvents(params: CampaignEventsQuery = {}): Promise<CampaignEvent[]> {
+export async function getCampaignEvents(
+  params: CampaignEventsQuery = {},
+): Promise<CampaignEvent[]> {
   const { data } = await api.get<CampaignEvent[]>("/campaign-events", { params });
   return data;
 }

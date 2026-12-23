@@ -1,11 +1,14 @@
 from fastapi import APIRouter, Depends, HTTPException, status, Query
-from sqlalchemy.orm import Session
+from sqlalchemy import func
+from sqlalchemy.orm import Session, joinedload
 from database import get_db
 from models import Campaign, CampaignEvent, Customer
 from schemas import CampaignSchema, CampaignCreateSchema
 import services.campaign_service as campaign_service
 import services.analytics_service as analytics_service
-from typing import List, Optional
+from dependencies import require_admin
+from services.segmentation_service import EmptyAudienceError, UnknownSegmentError
+from typing import Optional
 import re
 
 router = APIRouter(tags=["Campaigns"])
@@ -21,16 +24,11 @@ def get_campaigns(
     if search:
         query = query.filter(Campaign.campaign_name.ilike(f"%{search}%"))
     if channel:
-        query = query.filter(Campaign.channel == channel)
+        query = query.filter(func.lower(Campaign.channel) == channel.lower())
     if status:
         query = query.filter(Campaign.status == status)
         
-    campaigns = query.order_by(Campaign.created_at.desc()).all()
-    results = []
-    for c in campaigns:
-        analytics = analytics_service.get_campaign_analytics(db, c.campaign_id)
-        results.append(analytics)
-    return results
+    return analytics_service.get_campaigns_analytics(db, query.order_by(Campaign.created_at.desc()))
 
 @router.get("/campaigns/{campaign_id}")
 def get_campaign(campaign_id: int, db: Session = Depends(get_db)):
@@ -42,7 +40,7 @@ def get_campaign(campaign_id: int, db: Session = Depends(get_db)):
         )
     return analytics
 
-@router.post("/campaign/create", response_model=CampaignSchema, status_code=status.HTTP_201_CREATED)
+@router.post("/campaign/create", response_model=CampaignSchema, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin)])
 def create_campaign(body: CampaignCreateSchema, db: Session = Depends(get_db)):
     try:
         campaign = campaign_service.create_and_launch_campaign(
@@ -53,11 +51,25 @@ def create_campaign(body: CampaignCreateSchema, db: Session = Depends(get_db)):
             message=body.message
         )
         return campaign
-    except Exception as e:
+    except (UnknownSegmentError, EmptyAudienceError) as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Failed to create campaign: {str(e)}"
+            detail=str(e)
         )
+
+@router.post("/campaigns/{campaign_id}/launch", response_model=CampaignSchema, dependencies=[Depends(require_admin)])
+def launch_campaign(campaign_id: int, db: Session = Depends(get_db)):
+    """Launch a saved draft. Only a person can do this. Delivery is simulated."""
+    campaign = db.get(Campaign, campaign_id)
+    if not campaign:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Campaign not found")
+    try:
+        launched = campaign_service.launch_draft(db, campaign)
+    except (UnknownSegmentError, EmptyAudienceError) as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e))
+    if not launched:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Only a draft campaign can be launched")
+    return campaign
 
 @router.get("/campaign-events")
 def get_campaign_events(
@@ -66,7 +78,7 @@ def get_campaign_events(
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db)
 ):
-    query = db.query(CampaignEvent)
+    query = db.query(CampaignEvent).options(joinedload(CampaignEvent.customer), joinedload(CampaignEvent.campaign))
     
     if search:
         # Join Customer and Campaign to search by customer name, campaign name, status, or channel

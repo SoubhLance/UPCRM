@@ -1,10 +1,18 @@
+# API server. Training in ml/ needs more packages from the venv.
 fastapi
 uvicorn
+pydantic
 sqlalchemy
-pandas
-google-generativeai
-groq
-httpx
+PyMySQL[rsa]
 python-dotenv
-aiosqlite
-pymysql
+python-multipart
+PyJWT
+bcrypt
+httpx
+pandas
+openpyxl
+langgraph
+langgraph-checkpoint-sqlite
+# To run the saved churn model
+xgboost
+scikit-learn

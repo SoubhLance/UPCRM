@@ -1,26 +1,20 @@
-import sys
-import os
-sys.path.insert(0, os.path.dirname(__file__))
-
+"""Load the built-in demo data. Run from any folder: python backend/seed.py"""
 from database import SessionLocal, engine
 from models import Base
-from services.ingest_service import ingest_customers, ingest_orders
+from services.ingest_service import seed_customers, seed_orders
+
+def show(title: str, result: dict):
+    print(f"{title}: added {result['added']}, skipped {result['skipped']}, total {result['total_in_db']}")
+    for reason, count in result["skip_reasons"].items():
+        print(f"  skipped {count}: {reason}")
 
 def seed():
     # Ensure tables are created
     Base.metadata.create_all(bind=engine)
-    db = SessionLocal()
-
-    print("Running customer ingestion...")
-    cust_res = ingest_customers(db)
-    print("Customer Ingestion Result:", cust_res)
-
-    print("Running order ingestion...")
-    order_res = ingest_orders(db)
-    print("Order Ingestion Result:", order_res)
-
-    db.close()
-    print("Seeding execution complete!")
+    with SessionLocal() as db:
+        show("Customers", seed_customers(db))
+        show("Orders", seed_orders(db))
+    print("Seeding complete!")
 
 if __name__ == "__main__":
     seed()

@@ -1,10 +1,12 @@
-from fastapi import APIRouter, Depends, Query, HTTPException, status
+from fastapi import APIRouter, Depends, File, Query, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 from sqlalchemy import func, String
 from database import get_db
+from config import max_upload_bytes
+from dependencies import require_admin
 from models import Order
 from schemas import OrderSchema
-from services.ingest_service import ingest_orders
+from services.ingest_service import UploadError, add_orders, read_upload
 from typing import List, Optional
 
 router = APIRouter(tags=["Orders"])
@@ -30,15 +32,15 @@ def get_orders(
     if returned is not None:
         query = query.filter(Order.returned == returned)
         
-    orders = query.offset(offset).limit(limit).all()
+    orders = query.order_by(Order.order_id).offset(offset).limit(limit).all()
     return orders
 
-@router.post("/ingest/orders", status_code=status.HTTP_201_CREATED)
-def trigger_ingest_orders(db: Session = Depends(get_db)):
-    res = ingest_orders(db)
-    if "error" in res:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=res["error"]
-        )
-    return res
+@router.post("/ingest/orders", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin)])
+def upload_orders(file: UploadFile = File(...), db: Session = Depends(get_db)):
+    """Add orders from a .csv or .xlsx file. Upload the customers first."""
+    try:
+        # One byte more than allowed is enough to know that the file is too large
+        content = file.file.read(max_upload_bytes() + 1)
+        return add_orders(db, read_upload(file.filename, content))
+    except UploadError as e:
+        raise HTTPException(e.status_code, str(e))
