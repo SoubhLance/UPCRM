@@ -197,7 +197,8 @@ async def call_llm_with_fallback(messages: list, tools_schema: list = None, syst
                     json={**payload, "model": provider["model"]}
                 )
                 response.raise_for_status()
-                return response.json()["choices"][0]["message"]
+                message = response.json()["choices"][0]["message"]
+                return {**message, "provider": provider["name"]}
         except httpx.HTTPStatusError as error:
             logger.warning("%s failed: HTTP %s", provider["name"], error.response.status_code)
         except Exception as error:

@@ -13,9 +13,9 @@ PLACEHOLDER = "{{first_name}}"
 
 TONES: dict[BuyerType, str] = {
     "one_time": "They ordered once. Thank them for giving the shop a try and warmly invite them to a second order. "
-    'Do not use the words "loyal" or "regular".',
+    'Do not use the words "loyal", "regular", "VIP" or "valued member".',
     "occasional": "They ordered a few times. Be friendly and say it would be nice to see them again. "
-    'Do not use the words "loyal" or "regular", and do not suggest that they order often.',
+    'Do not use the words "loyal", "regular", "VIP" or "valued member", and do not suggest that they order often.',
     "regular": "They ordered many times. Sound like you know them: thank them for their loyalty and say they are missed.",
 }
 
@@ -24,7 +24,9 @@ You get the buyer type and the number of days since the last order.
 
 Rules:
 - Start the body with "Hi {PLACEHOLDER}," exactly like that. Use no other placeholders and no brackets.
-- The only offer is {DISCOUNT_PERCENT}% off the next order. No other discount, gift, code, free delivery or deadline.
+- The body must offer {DISCOUNT_PERCENT}% off the next order, with the exact words "{DISCOUNT_PERCENT}% off".
+- No other offer: no other discount, money off, gift, points, code or anything free.
+- No deadline, date, weekday or pressure, such as "hurry", "limited time" or "do not miss out".
 - No links, email addresses, phone numbers or prices.
 - Do not invent facts about the shop or the customer. Do not name the buyer type or the exact number of days.
 - Subject: under 60 characters. Body: 50 to 100 words, plain text, signed "The shop team".
@@ -60,25 +62,31 @@ def _read_reply(text: str) -> dict:
     return {"subject": subject.strip(), "body": body.strip()}
 
 
-async def _write_one(customer: PickedCustomer) -> dict:
+async def _write_one(customer: PickedCustomer, problems: list[str]) -> dict:
     buyer_type = customer["buyer_type"]
     # Only these two facts about the customer leave this computer
-    facts = json.dumps({"buyer_type": buyer_type, "days_quiet": customer["days_quiet"]})
+    request = json.dumps({"buyer_type": buyer_type, "days_quiet": customer["days_quiet"]})
+    if problems:
+        request += "\n\nYour last draft was rejected. Write a new one without these problems:\n- "
+        request += "\n- ".join(problems)
     try:
         message = await call_llm_with_fallback(
-            [{"role": "user", "content": facts}],
+            [{"role": "user", "content": request}],
             system_prompt=f"{SYSTEM_PROMPT}\n\nTone for this buyer: {TONES[buyer_type]}",
         )
-        return {**_read_reply(message["content"]), "source": "llm"}
+        return {**_read_reply(message["content"]), "source": "llm", "provider": message.get("provider", "")}
     except Exception as error:  # no key, no answer or a broken answer: the template always works
         logger.warning("Using the template: %s", type(error).__name__)
-        return {**TEMPLATES[buyer_type], "source": "template"}
+        return {**TEMPLATES[buyer_type], "source": "template", "provider": ""}
 
 
-def write_emails(customers: list[PickedCustomer]) -> list[dict]:
-    """One email per customer, in the same order. The LLM calls run at the same time."""
+def write_emails(customers: list[PickedCustomer], problems: dict[int, list[str]]) -> list[dict]:
+    """One email per customer, in the same order. The LLM calls run at the same time.
+
+    problems has what check found in the last draft, by customer_id. It is empty the first time.
+    """
 
     async def write_all():
-        return await asyncio.gather(*(_write_one(customer) for customer in customers))
+        return await asyncio.gather(*(_write_one(c, problems.get(c["customer_id"], [])) for c in customers))
 
     return asyncio.run(write_all())

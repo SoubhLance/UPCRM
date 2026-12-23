@@ -19,6 +19,7 @@ class Draft(TypedDict):
     subject: str
     body: str  # contains {{first_name}}, never a real name
     source: Literal["llm", "template"]
+    provider: str  # "Gemini" or "Groq", empty for the template
     attempts: int  # 1, or 2 after a redraft
 
 

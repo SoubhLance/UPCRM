@@ -40,10 +40,10 @@ def pick(state: WinBackState) -> dict:
 def draft(state: WinBackState) -> dict:
     """Write an email for everyone. The second time, only for the drafts that failed the check."""
     drafts = {d["customer_id"]: d for d in state["drafts"]}
-    failed = {p["customer_id"] for p in state["problems"]}
+    failed = {p["customer_id"]: p["problems"] for p in state["problems"]}
     todo = [c for c in state["customers"] if c["customer_id"] not in drafts or c["customer_id"] in failed]
 
-    for customer, email in zip(todo, write_emails(todo)):
+    for customer, email in zip(todo, write_emails(todo, failed)):
         number = customer["customer_id"]
         attempts = drafts[number]["attempts"] + 1 if number in drafts else 1
         drafts[number] = {"customer_id": number, **email, "attempts": attempts}
@@ -53,10 +53,11 @@ def draft(state: WinBackState) -> dict:
 
 def check(state: WinBackState) -> dict:
     """Test every draft against the rules. No LLM here."""
-    types = {c["customer_id"]: c["buyer_type"] for c in state["customers"]}
+    customers = {c["customer_id"]: c for c in state["customers"]}
     problems = []
     for d in state["drafts"]:
-        found = check_draft(d["subject"], d["body"], types[d["customer_id"]])
+        customer = customers[d["customer_id"]]
+        found = check_draft(d["subject"], d["body"], customer["buyer_type"], customer["days_quiet"])
         if found:
             problems.append({"customer_id": d["customer_id"], "problems": found})
     return {"problems": problems}

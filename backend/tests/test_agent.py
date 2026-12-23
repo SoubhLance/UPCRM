@@ -1,8 +1,10 @@
 """The win-back agent, with a small made-up table and a fake model."""
+import asyncio
 import importlib
 import json
 from types import SimpleNamespace
 
+import httpx
 import langsmith.utils
 import numpy as np
 import pytest
@@ -11,6 +13,7 @@ import agent
 from agent import drafting, nodes
 from agent.checks import check_draft
 from agent.graph import build_graph
+from services import ai_agent
 
 EMPTY = {"customers": [], "drafts": [], "problems": [], "decisions": [], "results": []}
 
@@ -89,7 +92,7 @@ def llm(monkeypatch):
         fake.calls.append({"messages": messages, "system_prompt": system_prompt})
         if isinstance(reply, Exception):
             raise reply
-        return {"role": "assistant", "content": reply}
+        return {"role": "assistant", "content": reply, "provider": "Fake"}
 
     monkeypatch.setattr(drafting, "call_llm_with_fallback", answer)
     return fake
@@ -98,7 +101,7 @@ def llm(monkeypatch):
 def test_good_drafts_come_from_the_llm(shop, llm):
     state = build_graph().invoke(EMPTY)
     assert [d["customer_id"] for d in state["drafts"]] == [106, 105, 104, 103, 102]
-    assert all(d["source"] == "llm" and d["attempts"] == 1 for d in state["drafts"])
+    assert all((d["source"], d["provider"], d["attempts"]) == ("llm", "Fake", 1) for d in state["drafts"])
     assert state["problems"] == [] and len(llm.calls) == 5
 
 
@@ -155,7 +158,8 @@ def test_problem_is_recorded_after_one_redraft(shop, llm):
 
 @pytest.mark.parametrize("kind", ["one_time", "occasional", "regular"])
 def test_templates_pass_the_check(kind):
-    assert check_draft(**drafting.TEMPLATES[kind], buyer_type=kind) == []
+    for days in (10, 281):  # 10 must not be confused with 10% off
+        assert check_draft(**drafting.TEMPLATES[kind], buyer_type=kind, days_quiet=days) == []
 
 
 @pytest.mark.parametrize("old, new, problem", [
@@ -178,19 +182,93 @@ def test_templates_pass_the_check(kind):
     ("The shop team", "x" * 1300, "the body has"),
 ])
 def test_check_finds_the_problem(old, new, problem):
-    problems = check_draft(GOOD["subject"], GOOD["body"].replace(old, new), "regular")
+    problems = check_draft(GOOD["subject"], GOOD["body"].replace(old, new), "regular", 281)
     assert any(problem in p for p in problems), problems
 
 
 def test_check_looks_at_the_subject_and_short_text():
-    assert "50%" in check_draft("Take 50% off", GOOD["body"], "regular")[0]
-    assert "one line" in check_draft("Hello\nBcc: x", GOOD["body"], "regular")[0]
-    assert len(check_draft("", "Hi {{first_name}}", "regular")) == 2
+    assert "50%" in check_draft("Take 50% off", GOOD["body"], "regular", 281)[0]
+    assert "one line" in check_draft("Hello\nBcc: x", GOOD["body"], "regular", 281)[0]
+    short = "Hi {{first_name}}, 10% off"
+    assert len(check_draft("", short, "regular", 281)) == 2
 
 
-@pytest.mark.parametrize("word", ["loyal", "loyalty", "regular"])
-def test_only_regular_buyers_may_be_called_loyal(word):
+@pytest.mark.parametrize("word", ["loyal", "loyalty", "regular", "VIP", "valued member"])
+def test_words_only_for_regular_buyers(word):
     body = GOOD["body"].replace("It has", f"As a {word} customer, it has")
-    assert check_draft(GOOD["subject"], body, "regular") == []
+    assert check_draft(GOOD["subject"], body, "regular", 281) == []
     for kind in ("one_time", "occasional"):
-        assert "must not be called" in check_draft(GOOD["subject"], body, kind)[0]
+        assert word in check_draft(GOOD["subject"], body, kind, 281)[0]
+
+
+def problems_with(sentence, days_quiet=281):
+    return check_draft(GOOD["subject"], f"{GOOD['body']}\n{sentence}", "regular", days_quiet)
+
+
+@pytest.mark.parametrize("words", ["a discount", "10 percent more joy", "110% off"])
+def test_body_must_offer_10_percent_off(words):
+    body = GOOD["body"].replace("10% off", words)
+    # The offer in the subject alone is not enough
+    problems = check_draft("Here is 10% off", body, "regular", 281)
+    assert any("does not say" in p for p in problems), problems
+
+
+@pytest.mark.parametrize("sentence", [
+    "Only until we close.", "The offer ends in 3 hours.", "Hurry!", "This is your last chance.",
+    "For a limited time.", "A limited-time offer.", "Limited\ntime only.", "It expires soon.", "Do not miss out.",
+    "Come by on Friday.", "See you Sundays.", "Order by 31 December.", "Order by May 5th.", "Order before the 31st.",
+    "Use it by 31/12.", "Use it by 2026-12-31.", "Use it within 7 days.",
+])
+def test_deadlines_and_pressure_are_rejected(sentence):
+    assert any("pressure" in p for p in problems_with(sentence))
+
+
+@pytest.mark.parametrize("sentence", [
+    "Enjoy a free mug.", "Delivery is free.", "We added a gift.", "Get double points.", "Get bonus points.",
+    "Take 20 pounds off.", "Take twenty pounds off.", "Save 5 euros.", "Take twenty off.", "Take 20\u20ac off.",
+])
+def test_free_items_points_and_money_are_rejected(sentence):
+    assert any("offer other than" in p for p in problems_with(sentence))
+
+
+@pytest.mark.parametrize("sentence, days", [
+    ("It has been 281 days.", 281), ("281 days!", 281), ("It has been 10 days.", 10),
+    ("It has been two hundred and eighty-one days.", 281),
+])
+def test_exact_days_are_rejected(sentence, days):
+    assert any("exact number of days" in p for p in problems_with(sentence, days))
+
+
+@pytest.mark.parametrize("sentence", [
+    "Feel free to look around.", "It is hassle-free.", "Until next time!", "You may like it.", "We have missed you.",
+    "It has been many days.",
+])
+def test_normal_sentences_pass(sentence):
+    assert problems_with(sentence) == []
+
+
+def test_redraft_sends_the_problems_but_no_customer_details(shop, llm):
+    llm.replies = [json.dumps(GOOD), json.dumps({**GOOD, "body": GOOD["body"] + " You were away for 50 days. Hurry!"}),
+                   json.dumps(GOOD)]
+    state = build_graph().invoke(EMPTY)
+    assert state["problems"] == [] and len(llm.calls) == 6
+    facts, _, feedback = llm.calls[5]["messages"][0]["content"].partition("\n\n")
+    assert json.loads(facts) == {"buyer_type": "one_time", "days_quiet": 50}  # the same two facts as before
+    assert "Hurry" in feedback and "exact number of days" in feedback
+    for detail in ("105", "50", "one_time"):  # customer_id, days and buyer type
+        assert detail not in feedback
+
+
+def test_fallback_says_which_provider_answered(monkeypatch):
+    def answer(request):
+        if "googleapis" in request.url.host:
+            return httpx.Response(500)
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "Hi"}}]})
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(ai_agent.httpx, "AsyncClient",
+                        lambda **kwargs: real_client(transport=httpx.MockTransport(answer), **kwargs))
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
+    monkeypatch.setenv("GROQ_API_KEY", "fake")
+    message = asyncio.run(ai_agent.call_llm_with_fallback([{"role": "user", "content": "x"}]))
+    assert message == {"role": "assistant", "content": "Hi", "provider": "Groq"}
