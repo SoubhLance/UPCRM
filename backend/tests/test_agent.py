@@ -622,3 +622,83 @@ def test_unknown_from_the_mail_server_is_not_emailed_again(shop, llm, monkeypatc
     values = decide(build_graph(InMemorySaver()), "a", "r", "r", "r", "r")
     assert values["results"][0]["status"] == "unknown" and rows()[106][1] == "unknown"
     assert 106 not in [c["customer_id"] for c in nodes.pick(EMPTY)["customers"]]
+
+
+# --- Stage 5 ---
+
+@pytest.mark.parametrize("sentence", [
+    "Thank you for your orders recently.", "We loved your recent orders.", "You ordered a lot lately.",
+    "Thanks for shopping with us over the past few months.", "In the last few weeks you were busy.",
+    "Your favourites are back in stock.", "Our bags are back in store.",
+])
+def test_false_time_claims_and_stock_are_rejected(sentence):
+    assert problems_with(sentence), sentence
+
+
+@pytest.mark.parametrize("sentence", [
+    "We have missed you recently.", "We have missed you lately.", "We hope to see you back in the shop.",
+    "It would be nice to have you back in our shop.",
+])
+def test_kind_time_words_pass(sentence):
+    assert problems_with(sentence) == []
+
+
+def llm_server(monkeypatch, answers):
+    """A fake Gemini and Groq. answers lists the Gemini status codes in order."""
+    calls = []
+
+    def answer(request):
+        body = json.loads(request.content)
+        calls.append(("Gemini" if "googleapis" in request.url.host else "Groq", body["model"]))
+        if calls[-1][0] == "Gemini" and answers:
+            status = answers.pop(0)
+            if status != 200:
+                return httpx.Response(status)
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "Hi"}}]})
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(ai_agent.httpx, "AsyncClient",
+                        lambda **kwargs: real_client(transport=httpx.MockTransport(answer), **kwargs))
+    waits = []
+
+    async def no_wait(seconds):
+        waits.append(seconds)
+
+    monkeypatch.setattr(ai_agent.asyncio, "sleep", no_wait)
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
+    monkeypatch.setenv("GROQ_API_KEY", "fake")
+    return calls, waits
+
+
+def ask_llm():
+    return asyncio.run(ai_agent.call_llm_with_fallback([{"role": "user", "content": "x"}]))["provider"]
+
+
+@pytest.mark.parametrize("busy", [503, 429])
+def test_busy_gemini_is_tried_once_more(monkeypatch, busy):
+    calls, waits = llm_server(monkeypatch, [busy, 200])
+    assert ask_llm() == "Gemini" and [c[0] for c in calls] == ["Gemini", "Gemini"] and len(waits) == 1
+
+
+def test_gemini_busy_twice_goes_to_groq(monkeypatch):
+    calls, waits = llm_server(monkeypatch, [503, 429])
+    assert ask_llm() == "Groq" and [c[0] for c in calls] == ["Gemini", "Gemini", "Groq"]
+
+
+def test_other_gemini_errors_go_straight_to_groq(monkeypatch):
+    calls, waits = llm_server(monkeypatch, [500])
+    assert ask_llm() == "Groq" and [c[0] for c in calls] == ["Gemini", "Groq"] and waits == []
+
+
+@pytest.mark.parametrize("names, expected", [
+    ({}, ("gemini-3.5-flash-lite", "openai/gpt-oss-120b")),
+    ({"GEMINI_MODEL": "gemini-test", "GROQ_MODEL": "groq-test"}, ("gemini-test", "groq-test")),
+])
+def test_model_names_come_from_env_with_defaults(monkeypatch, names, expected):
+    calls, _ = llm_server(monkeypatch, [500])
+    for name in ("GEMINI_MODEL", "GROQ_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in names.items():
+        monkeypatch.setenv(name, value)
+    ask_llm()
+    assert calls == [("Gemini", expected[0]), ("Groq", expected[1])]

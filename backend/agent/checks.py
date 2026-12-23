@@ -74,10 +74,18 @@ TIME_TOGETHER = _words(
     r"\ball (?:this|these|that|those) (?:time|months)\b", r"\b(?:since|from) (?:the )?(?:start|beginning|day one)\b",
     r"\b(?:history|relationship|together)\b",
 )
+# They have been quiet for months, so anything about recent orders is false.
+# "We have missed you recently" is about the shop, not their orders, so it is fine.
+FALSE_TIME = _words(
+    r"(?<!missed you )\brecently\b", r"(?<!missed you )\blately\b", r"\brecent\b",
+    r"\b(?:over|in|during|for) the (?:past|last) (?:few |couple of |several )?(?:days|weeks|months)\b",
+    r"\b(?:past|last) (?:few|couple of|several) (?:days|weeks|months)\b",
+    r"\bthese (?:past|last) (?:weeks|months)\b",
+)
 PRODUCTS_OR_STOCK = _words(
     r"\bnew(?:est|ly)?\b", r"\barriv\w*", r"\b(?:re)?stock\w*", r"\bcollections?\b", r"\branges?\b",
     r"\blaunch\w*", r"\bproducts?\b", r"\bitems?\b", r"\bselection\b", r"\blatest\b", r"\bjust (?:in|landed|added)\b",
-    r"\bback in\b", r"\bseason\w*", r"\bfavou?rites?\b",
+    r"\bback in(?! (?:the |our )?shop\b)", r"\bseason\w*", r"\bfavou?rites?\b",
 )
 STYLE_WORDS = _words(r"\btruly\b", r"\bincredibl\w*", r"\bjourneys?\b", r"\bcommunity\b")
 
@@ -164,6 +172,7 @@ def check_message(message: str) -> list[str]:
         (DISCOUNT_TALK, "the message talks about the discount or how to use it, the code adds the offer line"),
         (ASKS_FOR_REPLY, "the message asks the customer to reply or get in touch"),
         (TIME_TOGETHER, "a claim about time together"),
+        (FALSE_TIME, "a false claim about recent orders"),
         (PRODUCTS_OR_STOCK, "a claim about products, new arrivals or stock"),
         (STYLE_WORDS, "words to avoid"),
     ):
