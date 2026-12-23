@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 from agent import runs
 from agent.at_risk import at_risk_customers
 from agent.nodes import REASON_LENGTH
+from agent.sending import test_addresses
 from agent.state import BuyerType
 from config import dry_run
 from dependencies import require_admin
@@ -75,6 +76,7 @@ class RunBasics(BaseModel):
     started_at: datetime  # UTC
     started_by: str  # an admin ID or "terminal"
     cancelled_by: Optional[str] = None
+    open_in_terminal: bool  # true only while the terminal holds the run
     draft_count: int
     decided_count: int
     summary: Optional[dict[str, int]] = None
@@ -101,7 +103,13 @@ class RunDraft(BaseModel):
     email_reason: Optional[str] = None
 
 
+def _test_address_count() -> int:
+    return len(test_addresses())
+
+
 class RunDetail(RunBasics, WithDryRun):
+    # Only the number, never an address. Approved emails after this many are skipped.
+    test_address_count: int = Field(default_factory=_test_address_count)
     current_customer_id: Optional[int] = None  # the draft that needs an answer now
     drafts: list[RunDraft]
 

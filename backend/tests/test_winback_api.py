@@ -148,6 +148,7 @@ def test_start_answers_before_the_drafts_are_ready(shop, llm, admin, monkeypatch
         response = admin.post("/agent/runs")
         run = response.json()
         assert response.status_code == 202 and run["status"] == "working" and run["drafts"] == []
+        assert run["open_in_terminal"] is False  # the API itself is working
         assert answer(admin, run, 106).status_code == 409
         assert admin.post(f"/agent/runs/{run['run_id']}/continue").status_code == 409
     finally:
@@ -333,14 +334,19 @@ def test_run_open_in_the_terminal_cannot_be_changed_from_the_api(shop, llm, admi
 
     def look_then_quit(prompt=""):
         run = admin.get("/agent/runs").json()["runs"][0]
-        seen.append((run["status"], cancel(admin, run).status_code, answer(admin, run, 106).status_code))
+        detail = admin.get(f"/agent/runs/{run['run_id']}").json()
+        assert detail["open_in_terminal"] is run["open_in_terminal"]
+        seen.append((run["status"], run["open_in_terminal"], cancel(admin, run).status_code,
+                     answer(admin, run, 106).status_code))
         return "q"
 
     monkeypatch.setattr("builtins.input", look_then_quit)
     monkeypatch.setattr(sys, "argv", ["run_agent.py"])
     run_agent.main()
-    assert seen == [("working", 409, 409)]
-    assert cancel(admin, admin.get("/agent/runs").json()["runs"][0]).status_code == 200
+    assert seen == [("working", True, 409, 409)]
+    [run] = admin.get("/agent/runs").json()["runs"]  # the terminal has quit
+    assert (run["started_by"], run["status"], run["open_in_terminal"]) == ("terminal", "waiting", False)
+    assert cancel(admin, run).status_code == 200
 
 
 def test_cancelled_run_cannot_be_resumed_in_the_terminal(shop, llm, mail, admin, monkeypatch):
@@ -392,3 +398,44 @@ def test_errors_also_say_if_dry_run_is_on(shop, llm, admin, viewer):
                            (answer(admin, run, 106, "reject"), 422)):
         assert response.status_code == code and response.json()["dry_run"] is True
     assert "dry_run" not in viewer.get("/agent/runs").json()
+
+
+def test_api_run_resumed_in_the_terminal_is_open_there(shop, llm, admin, monkeypatch):
+    """Who started the run does not matter, only who holds it now."""
+    run = start(admin)
+    path = f"/agent/runs/{run['run_id']}"
+    seen = []
+    monkeypatch.setattr("builtins.input", lambda prompt="": seen.append(admin.get(path).json()) or "q")
+    monkeypatch.setattr(sys, "argv", ["run_agent.py", "--resume", run["run_id"]])
+    run_agent.main()
+    assert [(r["started_by"], r["open_in_terminal"]) for r in seen] == [(ADMIN_ID, True)]
+    assert run["open_in_terminal"] is False and admin.get(path).json()["open_in_terminal"] is False
+
+
+def test_terminal_flag_is_cleared_when_the_terminal_crashes(shop, llm, admin, monkeypatch):
+    def crash(prompt=""):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("builtins.input", crash)
+    monkeypatch.setattr(sys, "argv", ["run_agent.py"])
+    with pytest.raises(KeyboardInterrupt):
+        run_agent.main()
+    [run] = admin.get("/agent/runs").json()["runs"]
+    assert (run["status"], run["open_in_terminal"]) == ("waiting", False)
+
+
+@pytest.mark.parametrize("addresses, count", [
+    ("", 0), (FIRST, 1), (f"{FIRST}, {SECOND}, {FIRST.upper()}", 2),  # a repeat counts once
+])
+def test_address_count_is_a_number_and_matches_what_is_sent(shop, llm, smtp, admin, monkeypatch, addresses, count):
+    monkeypatch.setenv("TEST_EMAILS", addresses)
+    response = admin.post("/agent/runs")
+    run = wait(admin, response.json()["run_id"])
+    assert response.json()["test_address_count"] == run["test_address_count"] == count
+    for number in (106, 105, 104, 103, 102):
+        response = answer(admin, run, number)
+    done = wait(admin, run["run_id"])
+    assert (done["summary"]["dry_run"], done["summary"]["skipped"]) == (count, 5 - count) and smtp == []
+    # The first approved customers get the addresses, the UI counts on this order
+    assert [d["email_status"] for d in done["drafts"]] == ["dry_run"] * count + ["skipped"] * (5 - count)
+    assert "@" not in response.text + admin.get("/agent/runs").text

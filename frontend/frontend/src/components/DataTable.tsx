@@ -5,6 +5,7 @@ import { EmptyState, ErrorState } from "@/components/StateMessage";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiErrorMessage } from "@/lib/api/client";
+import { formatNumber } from "@/lib/format";
 
 export interface Column<T> {
   header: string;
@@ -19,9 +20,9 @@ interface DataTableProps<T> {
   label: string;
   rows: T[] | undefined;
   columns: Column<T>[];
-  rowKey: (row: T) => number;
-  /** The first cell becomes a button, and the whole row can be clicked. */
-  onOpen: (row: T) => void;
+  rowKey: (row: T) => number | string;
+  /** The first cell becomes a button, and the whole row can be clicked. Leave it out for plain rows. */
+  onOpen?: (row: T) => void;
   error?: unknown;
   onRetry: () => void;
   empty: { icon: LucideIcon; title: string; description?: string; action?: ReactNode };
@@ -87,12 +88,12 @@ export default function DataTable<T>({
           {rows.map((row) => (
             <tr
               key={rowKey(row)}
-              onClick={() => onOpen(row)}
-              className="cursor-pointer border-b transition-colors last:border-0 hover:bg-secondary/60"
+              onClick={onOpen && (() => onOpen(row))}
+              className={`border-b last:border-0 ${onOpen ? "cursor-pointer transition-colors hover:bg-secondary/60" : ""}`}
             >
               {columns.map((column, i) => (
                 <td key={column.header} className={`h-13 py-2 ${cellClass(column)}`}>
-                  {i === 0 ? (
+                  {i === 0 && onOpen ? (
                     <button
                       type="button"
                       onClick={(e) => {
@@ -122,13 +123,19 @@ interface PagerProps {
   /** Rows on this page. A page that is not full is the last one. */
   count: number;
   pageSize: number;
+  /** All rows on all pages, if the backend says it. */
+  total?: number;
 }
 
-export function Pager({ page, onPage, count, pageSize }: PagerProps) {
-  if (page === 0 && count < pageSize) return null;
+export function Pager({ page, onPage, count, pageSize, total }: PagerProps) {
+  const isLast = total === undefined ? count < pageSize : (page + 1) * pageSize >= total;
+  if (page === 0 && isLast) return null;
   return (
     <nav aria-label="Pages" className="flex items-center justify-between gap-3 border-t px-5 py-3">
-      <p className="text-sm text-muted-foreground">Page {page + 1}</p>
+      <p className="text-sm text-muted-foreground">
+        Page {page + 1}
+        {total !== undefined && ` of ${formatNumber(Math.ceil(total / pageSize))}`}
+      </p>
       <div className="flex gap-2">
         <Button
           variant="outline"
@@ -141,7 +148,7 @@ export function Pager({ page, onPage, count, pageSize }: PagerProps) {
         <Button
           variant="outline"
           className="h-11"
-          disabled={count < pageSize}
+          disabled={isLast}
           onClick={() => onPage(page + 1)}
         >
           Next <ChevronRight />

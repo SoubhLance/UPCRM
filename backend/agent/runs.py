@@ -6,7 +6,8 @@ dictionaries. The terminal version, run_agent.py, uses the same rules.
 
 Two things keep it to one run at a time, in the API and the terminal together:
 - agent_runs.active is unique, so the database refuses a second active run.
-- Whoever works on a run holds the work lock, see _try_lock.
+- Whoever works on a run holds the work lock, see _try_lock. The terminal also holds a
+  second lock, only so that the API can say who is working.
 """
 import hashlib
 import logging
@@ -51,19 +52,23 @@ def admin_id(email: str) -> str:
 
 # --- The work lock ---
 
-def _lock_file(wait: float) -> sqlite3.Connection:
+WORK_LOCK = ".lock"
+TERMINAL_LOCK = ".terminal.lock"
+
+
+def _lock_file(kind: str, wait: float) -> sqlite3.Connection:
     """An empty SQLite file next to the saved runs, used only for its lock.
 
     The lock works between processes, and the system frees it if the process dies.
     """
-    path = CHECKPOINT_FILE.with_suffix(".lock")
+    path = CHECKPOINT_FILE.with_suffix(kind)
     path.parent.mkdir(parents=True, exist_ok=True)
     return sqlite3.connect(path, timeout=wait, isolation_level=None, check_same_thread=False)
 
 
-def _try_lock() -> sqlite3.Connection | None:
-    """Take the work lock, or return None if someone else has it. close() gives it back."""
-    lock = _lock_file(LOCK_WAIT)
+def _try_lock(kind: str = WORK_LOCK) -> sqlite3.Connection | None:
+    """Take the lock, or return None if someone else has it. close() gives it back."""
+    lock = _lock_file(kind, LOCK_WAIT)
     try:
         lock.execute("BEGIN EXCLUSIVE")
     except sqlite3.OperationalError:
@@ -72,8 +77,8 @@ def _try_lock() -> sqlite3.Connection | None:
     return lock
 
 
-def _is_locked() -> bool:
-    probe = _lock_file(0)
+def _is_locked(kind: str = WORK_LOCK) -> bool:
+    probe = _lock_file(kind, 0)
     try:
         probe.execute("SELECT count(*) FROM sqlite_master").fetchone()
         return False
@@ -286,9 +291,13 @@ def open_in_terminal(run_id: str, resume: bool):
                 _make_active(run_id, "terminal")
         else:
             _make_active(run_id, "terminal")
+        # Always free here, because only the holder of the work lock takes it
+        terminal = _try_lock(TERMINAL_LOCK)
         try:
             yield
         finally:
+            if terminal:
+                terminal.close()
             _release_if_finished(run_id)
     finally:
         lock.close()
@@ -303,6 +312,8 @@ def _basics(row: AgentRun, status: str, values: dict) -> dict:
         "started_at": row.started_at,
         "started_by": row.started_by,
         "cancelled_by": row.cancelled_by,
+        # Only the active run can be working, so the terminal lock is about this run
+        "open_in_terminal": status == "working" and _is_locked(TERMINAL_LOCK),
         "draft_count": len(values.get("drafts", [])),
         "decided_count": len(values.get("decisions", [])),
         "summary": values.get("summary") or None,

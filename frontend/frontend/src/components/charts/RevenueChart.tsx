@@ -27,7 +27,7 @@ export default function RevenueChart({ trend }: { trend: { date: string; revenue
   return (
     <div
       role="img"
-      aria-label={`Revenue per day from ${formatDay(trend[0].date)} to ${formatDay(last.date)}. Best day: ${formatDay(best.date)} with ${formatMoneyShort(best.revenue)}.`}
+      aria-label={`Revenue per day from ${formatDay(trend[0].date, true)} to ${formatDay(last.date, true)}. Best day: ${formatDay(best.date, true)} with ${formatMoneyShort(best.revenue)}.`}
       className="h-64"
     >
       <ResponsiveContainer width="100%" height="100%">
@@ -36,7 +36,7 @@ export default function RevenueChart({ trend }: { trend: { date: string; revenue
           <XAxis
             {...AXIS}
             dataKey="date"
-            tickFormatter={(day: string) => formatDay(day)}
+            tickFormatter={(day: string) => formatDay(day, true)}
             minTickGap={36}
             tickMargin={8}
           />

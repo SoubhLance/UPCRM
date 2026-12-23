@@ -34,6 +34,21 @@ const STATUSES: Record<string, { style: string; icon: LucideIcon }> = {
   running: INFO,
   sent: INFO,
   draft: DRAFT,
+  // Win-back runs
+  working: INFO,
+  waiting: WARNING,
+  stopped: ERROR,
+  finished: SUCCESS,
+  cancelled: DRAFT,
+  // Win-back emails
+  approved: SUCCESS,
+  dry_run: DRAFT,
+  skipped: DRAFT,
+  refused: ERROR,
+  unknown: WARNING,
+  // Risk
+  high: ERROR,
+  medium: WARNING,
 };
 
 export default function StatusBadge({ status, className = "" }: StatusBadgeProps) {

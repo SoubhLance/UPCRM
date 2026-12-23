@@ -112,3 +112,72 @@ export interface Analytics {
   };
   recent_campaigns: Omit<Campaign, "campaign_id">[];
 }
+
+// Win-back agent
+export type Risk = "high" | "medium" | "low";
+export type BuyerType = "one_time" | "occasional" | "regular";
+
+export interface AtRiskCustomer {
+  customer_id: number;
+  risk: Risk;
+  days_quiet: number;
+  orders: number;
+  buyer_type: BuyerType;
+  last_email_status: string | null;
+}
+
+export interface AtRiskPage {
+  dry_run: boolean;
+  total: number;
+  customers: AtRiskCustomer[];
+}
+
+export interface AgentRun {
+  run_id: string;
+  /** stopped: steps are left, but nothing is running them, for example after a restart. */
+  status: "working" | "waiting" | "stopped" | "finished" | "cancelled";
+  started_at: string;
+  /** An admin ID or "terminal". */
+  started_by: string;
+  cancelled_by: string | null;
+  /** True only while the terminal holds the run. */
+  open_in_terminal: boolean;
+  draft_count: number;
+  decided_count: number;
+  summary: Record<string, number> | null;
+}
+
+export interface AgentRunList {
+  dry_run: boolean;
+  runs: AgentRun[];
+}
+
+export interface AgentDraft {
+  customer_id: number;
+  days_quiet: number;
+  orders: number;
+  buyer_type: BuyerType;
+  subject: string;
+  message: string;
+  /** The whole email. It has {{first_name}}, never a real name. */
+  body: string;
+  problems: string[];
+  decision: "approved" | "rejected" | null;
+  reject_reason: string | null;
+  email_status: string | null;
+  email_reason: string | null;
+}
+
+export interface AgentRunDetail extends AgentRun {
+  dry_run: boolean;
+  /** Approved emails after this many are skipped. */
+  test_address_count: number;
+  /** The draft that needs an answer now. */
+  current_customer_id: number | null;
+  drafts: AgentDraft[];
+}
+
+export type DraftReply =
+  | { action: "approve" }
+  | { action: "reject"; reason: string }
+  | { action: "edit"; subject?: string; message?: string };

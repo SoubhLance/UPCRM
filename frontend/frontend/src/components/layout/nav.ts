@@ -2,11 +2,13 @@ import {
   BarChart3,
   Database,
   LayoutDashboard,
+  MailCheck,
   Megaphone,
   Settings,
   Sparkles,
   Upload,
   Users,
+  UserRoundSearch,
   UserX,
   type LucideIcon,
 } from "lucide-react";
@@ -17,7 +19,9 @@ interface NavItem {
     | "/analytics"
     | "/customers"
     | "/inactive"
+    | "/at-risk"
     | "/campaigns"
+    | "/email-approval"
     | "/copilot"
     | "/upload"
     | "/database"
@@ -28,7 +32,6 @@ interface NavItem {
   adminOnly?: boolean;
 }
 
-// Planned pages: "At risk" goes after Inactive, "Email approval" goes after Campaigns.
 export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
   {
     label: "Overview",
@@ -42,12 +45,14 @@ export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
     items: [
       { to: "/customers", label: "All customers", icon: Users },
       { to: "/inactive", label: "Inactive", icon: UserX },
+      { to: "/at-risk", label: "At risk", icon: UserRoundSearch, adminOnly: true },
     ],
   },
   {
     label: "Outreach",
     items: [
       { to: "/campaigns", label: "Campaigns", icon: Megaphone },
+      { to: "/email-approval", label: "Email approval", icon: MailCheck, adminOnly: true },
       { to: "/copilot", label: "AI copilot", icon: Sparkles, adminOnly: true },
     ],
   },

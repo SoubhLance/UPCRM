@@ -15,11 +15,13 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AppUploadRouteImport } from './routes/_app.upload'
 import { Route as AppSettingsRouteImport } from './routes/_app.settings'
 import { Route as AppInactiveRouteImport } from './routes/_app.inactive'
+import { Route as AppEmailApprovalRouteImport } from './routes/_app.email-approval'
 import { Route as AppDatabaseRouteImport } from './routes/_app.database'
 import { Route as AppDashboardRouteImport } from './routes/_app.dashboard'
 import { Route as AppCustomersRouteImport } from './routes/_app.customers'
 import { Route as AppCopilotRouteImport } from './routes/_app.copilot'
 import { Route as AppCampaignsRouteImport } from './routes/_app.campaigns'
+import { Route as AppAtRiskRouteImport } from './routes/_app.at-risk'
 import { Route as AppAnalyticsRouteImport } from './routes/_app.analytics'
 import { Route as AppCampaignsIdRouteImport } from './routes/_app.campaigns.$id'
 
@@ -52,6 +54,11 @@ const AppInactiveRoute = AppInactiveRouteImport.update({
   path: '/inactive',
   getParentRoute: () => AppRoute,
 } as any)
+const AppEmailApprovalRoute = AppEmailApprovalRouteImport.update({
+  id: '/email-approval',
+  path: '/email-approval',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppDatabaseRoute = AppDatabaseRouteImport.update({
   id: '/database',
   path: '/database',
@@ -77,6 +84,11 @@ const AppCampaignsRoute = AppCampaignsRouteImport.update({
   path: '/campaigns',
   getParentRoute: () => AppRoute,
 } as any)
+const AppAtRiskRoute = AppAtRiskRouteImport.update({
+  id: '/at-risk',
+  path: '/at-risk',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppAnalyticsRoute = AppAnalyticsRouteImport.update({
   id: '/analytics',
   path: '/analytics',
@@ -92,11 +104,13 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
   '/analytics': typeof AppAnalyticsRoute
+  '/at-risk': typeof AppAtRiskRoute
   '/campaigns': typeof AppCampaignsRouteWithChildren
   '/copilot': typeof AppCopilotRoute
   '/customers': typeof AppCustomersRoute
   '/dashboard': typeof AppDashboardRoute
   '/database': typeof AppDatabaseRoute
+  '/email-approval': typeof AppEmailApprovalRoute
   '/inactive': typeof AppInactiveRoute
   '/settings': typeof AppSettingsRoute
   '/upload': typeof AppUploadRoute
@@ -106,11 +120,13 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
   '/analytics': typeof AppAnalyticsRoute
+  '/at-risk': typeof AppAtRiskRoute
   '/campaigns': typeof AppCampaignsRouteWithChildren
   '/copilot': typeof AppCopilotRoute
   '/customers': typeof AppCustomersRoute
   '/dashboard': typeof AppDashboardRoute
   '/database': typeof AppDatabaseRoute
+  '/email-approval': typeof AppEmailApprovalRoute
   '/inactive': typeof AppInactiveRoute
   '/settings': typeof AppSettingsRoute
   '/upload': typeof AppUploadRoute
@@ -122,11 +138,13 @@ export interface FileRoutesById {
   '/_app': typeof AppRouteWithChildren
   '/login': typeof LoginRoute
   '/_app/analytics': typeof AppAnalyticsRoute
+  '/_app/at-risk': typeof AppAtRiskRoute
   '/_app/campaigns': typeof AppCampaignsRouteWithChildren
   '/_app/copilot': typeof AppCopilotRoute
   '/_app/customers': typeof AppCustomersRoute
   '/_app/dashboard': typeof AppDashboardRoute
   '/_app/database': typeof AppDatabaseRoute
+  '/_app/email-approval': typeof AppEmailApprovalRoute
   '/_app/inactive': typeof AppInactiveRoute
   '/_app/settings': typeof AppSettingsRoute
   '/_app/upload': typeof AppUploadRoute
@@ -138,11 +156,13 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/analytics'
+    | '/at-risk'
     | '/campaigns'
     | '/copilot'
     | '/customers'
     | '/dashboard'
     | '/database'
+    | '/email-approval'
     | '/inactive'
     | '/settings'
     | '/upload'
@@ -152,11 +172,13 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/analytics'
+    | '/at-risk'
     | '/campaigns'
     | '/copilot'
     | '/customers'
     | '/dashboard'
     | '/database'
+    | '/email-approval'
     | '/inactive'
     | '/settings'
     | '/upload'
@@ -167,11 +189,13 @@ export interface FileRouteTypes {
     | '/_app'
     | '/login'
     | '/_app/analytics'
+    | '/_app/at-risk'
     | '/_app/campaigns'
     | '/_app/copilot'
     | '/_app/customers'
     | '/_app/dashboard'
     | '/_app/database'
+    | '/_app/email-approval'
     | '/_app/inactive'
     | '/_app/settings'
     | '/_app/upload'
@@ -228,6 +252,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppInactiveRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/email-approval': {
+      id: '/_app/email-approval'
+      path: '/email-approval'
+      fullPath: '/email-approval'
+      preLoaderRoute: typeof AppEmailApprovalRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/database': {
       id: '/_app/database'
       path: '/database'
@@ -263,6 +294,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppCampaignsRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/at-risk': {
+      id: '/_app/at-risk'
+      path: '/at-risk'
+      fullPath: '/at-risk'
+      preLoaderRoute: typeof AppAtRiskRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/analytics': {
       id: '/_app/analytics'
       path: '/analytics'
@@ -294,11 +332,13 @@ const AppCampaignsRouteWithChildren = AppCampaignsRoute._addFileChildren(
 
 interface AppRouteChildren {
   AppAnalyticsRoute: typeof AppAnalyticsRoute
+  AppAtRiskRoute: typeof AppAtRiskRoute
   AppCampaignsRoute: typeof AppCampaignsRouteWithChildren
   AppCopilotRoute: typeof AppCopilotRoute
   AppCustomersRoute: typeof AppCustomersRoute
   AppDashboardRoute: typeof AppDashboardRoute
   AppDatabaseRoute: typeof AppDatabaseRoute
+  AppEmailApprovalRoute: typeof AppEmailApprovalRoute
   AppInactiveRoute: typeof AppInactiveRoute
   AppSettingsRoute: typeof AppSettingsRoute
   AppUploadRoute: typeof AppUploadRoute
@@ -306,11 +346,13 @@ interface AppRouteChildren {
 
 const AppRouteChildren: AppRouteChildren = {
   AppAnalyticsRoute: AppAnalyticsRoute,
+  AppAtRiskRoute: AppAtRiskRoute,
   AppCampaignsRoute: AppCampaignsRouteWithChildren,
   AppCopilotRoute: AppCopilotRoute,
   AppCustomersRoute: AppCustomersRoute,
   AppDashboardRoute: AppDashboardRoute,
   AppDatabaseRoute: AppDatabaseRoute,
+  AppEmailApprovalRoute: AppEmailApprovalRoute,
   AppInactiveRoute: AppInactiveRoute,
   AppSettingsRoute: AppSettingsRoute,
   AppUploadRoute: AppUploadRoute,

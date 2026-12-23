@@ -22,6 +22,16 @@ export const formatDay = (day: string, year = false) =>
     timeZone: "UTC",
   });
 
+/** The win-back API sends UTC times without a "Z". Shown in the time zone of this computer. */
+export const formatDateTime = (time: string) =>
+  new Date(/Z|[+-]\d\d:\d\d$/.test(time) ? time : `${time}Z`).toLocaleString("en-US", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+
+export const plural = (count: number, one: string, many = `${one}s`) =>
+  `${formatNumber(count)} ${count === 1 ? one : many}`;
+
 export function channelLabel(channel?: string): string {
   const names: Record<string, string> = {
     auto: "Preferred channel",
